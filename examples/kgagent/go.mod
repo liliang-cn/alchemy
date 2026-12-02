@@ -18,8 +18,8 @@ replace github.com/liliang-cn/alchemy/connectors => ../../connectors
 
 require (
 	github.com/liliang-cn/agent-go/v3 v3.85.0
-	github.com/liliang-cn/alchemy v0.7.7
-	github.com/liliang-cn/alchemy/connectors v0.7.7
+	github.com/liliang-cn/alchemy v0.7.8
+	github.com/liliang-cn/alchemy/connectors v0.7.8
 )
 
 require (
