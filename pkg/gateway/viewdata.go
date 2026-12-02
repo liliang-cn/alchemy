@@ -140,6 +140,14 @@ func (v *viewer) collect(ctx context.Context, id string, job *alchemyv1.Job) (*v
 	if err == nil {
 		return out, nil
 	}
+	if status.Code(err) == codes.FailedPrecondition {
+		switch job.GetState() {
+		case alchemyv1.JobState_JOB_STATE_PENDING, alchemyv1.JobState_JOB_STATE_RUNNING:
+			// Not yet a graph, but still the page's answer: the page keeps
+			// asking while the job runs, and an error would stop it asking.
+			return &viewGraph{Result: marshalProto(&alchemyv1.Result{})}, nil
+		}
+	}
 	if status.Code(err) != codes.FailedPrecondition || job.GetState() != alchemyv1.JobState_JOB_STATE_NEEDS_REVIEW {
 		return nil, err
 	}

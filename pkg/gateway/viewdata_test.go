@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -160,10 +161,11 @@ func TestAGraphTooLargeToDrawIsSampledVisibly(t *testing.T) {
 	}
 }
 
-// A job with no result yet is not a held job and must not read like one. The
-// service's sentence and its code are passed through: 412 says the request was
-// fine and the state was not, which is what a running job is.
-func TestAJobWithNoResultYetIsRefusedWithTheServicesOwnSentence(t *testing.T) {
+// A job with no result yet is not a held job and must not read like one, and
+// it is not an error either: the page opened on a running job keeps asking
+// until there is something to draw. So the answer is the job's running state,
+// not held, with nothing in the result.
+func TestAJobWithNoResultYetAnswersWithItsStateAndNothingElse(t *testing.T) {
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
 	f := serve(t, harness{run: func(ctx context.Context, _ string, _ service.JobSpec, _ chan<- service.Event, _ service.Inbox) (alchemy.Result, error) {
@@ -177,8 +179,21 @@ func TestAJobWithNoResultYetIsRefusedWithTheServicesOwnSentence(t *testing.T) {
 	f.awaitState(t, id, alchemyv1.JobState_JOB_STATE_RUNNING)
 
 	resp := f.do(t, http.MethodGet, gateway.ViewPrefix+"jobs/"+id+"/graph", testToken, nil)
-	if resp.StatusCode != http.StatusPreconditionFailed {
-		t.Errorf("status = %d for a running job, want 412", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d for a running job, want 200", resp.StatusCode)
+	}
+	var got struct {
+		Job    struct{ State string } `json:"job"`
+		Held   bool                   `json:"held"`
+		Result struct {
+			Entities []any `json:"entities"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Job.State != "JOB_STATE_RUNNING" || got.Held || len(got.Result.Entities) != 0 {
+		t.Errorf("got state %q held %v entities %d; want a running job, not held, with nothing drawn", got.Job.State, got.Held, len(got.Result.Entities))
 	}
 }
 
