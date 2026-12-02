@@ -145,7 +145,8 @@ func TestAddressIsStableAcrossProcessesAndArchitectures(t *testing.T) {
 	// prompt gained the standing-answers section — so this constant moves with
 	// it. It is still computed outside Go, from the encoding documented on
 	// Address, which is what the paragraph above is asserting.
-	const golden = "48989d7023553b65eab200ee50ce0f25882d910964efe291649e3a882333d667"
+	// extract/3 invalidates entries produced by the truncated-reply parser.
+	const golden = "5dd91b01e4a7e0e5aab8e7bd037c16eec4344f053a636e36e21df082ec832251"
 	if got := base().Address(); got != golden {
 		t.Fatalf("address of the pinned key = %s, want %s (an encoding change invalidates every shared entry; bump addressDomain instead)", got, golden)
 	}

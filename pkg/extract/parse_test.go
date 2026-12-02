@@ -1,9 +1,41 @@
 package extract
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestParseReplyDoesNotSalvageNestedAttributesFromTruncatedResponse(t *testing.T) {
+	raw, err := os.ReadFile("testdata/truncated-deepseek-content.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := parseReply(string(raw)); err == nil {
+		t.Fatalf("truncated real completion was accepted as %+v", got)
+	}
+	llm := &fakeLLM{name: "deepseek-v4-pro", replies: map[int]string{0: string(raw)}}
+	result, err := Extract(context.Background(), testChunks("alchemy README"), testOptions(llm))
+	if err == nil || len(result.Unread) != 1 || result.ChunksEmpty != 0 {
+		t.Fatalf("truncated content was not reported as unread: %+v, %v", result, err)
+	}
+}
+
+func TestParseReplySkipsUnrelatedObjectsWithoutReadingTheirChildren(t *testing.T) {
+	for _, raw := range []string{
+		`{"metadata":{"entities":[{"type":"Node","name":"wrong"}]}}`,
+		`{"error":"provider refused the request"}`,
+	} {
+		if got, err := parseReply(raw); err == nil {
+			t.Fatalf("unrelated object accepted as %+v: %s", got, raw)
+		}
+	}
+	r, err := parseReply(`Context {"request_id":"123"}. Answer: {"entities":[{"type":"Node","name":"right"}],"relations":[]}`)
+	if err != nil || len(r.Entities) != 1 || r.Entities[0].Name != "right" {
+		t.Fatalf("valid answer after unrelated object: %+v, %v", r, err)
+	}
+}
 
 // Real models do all of these. Each shape here was chosen because it is a way a
 // reply can be wrong that a naive json.Unmarshal turns into "this chunk was

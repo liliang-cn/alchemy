@@ -6,10 +6,27 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 )
+
+func TestCompleteRejectsTruncatedCompletionAndKeepsUsage(t *testing.T) {
+	var got capture
+	srv := chatServer(t, &got, `{"choices":[{"finish_reason":"length","message":{"content":"{}"}}],"usage":{"total_tokens":18059}}`)
+	l, err := NewLLM(Endpoint{Name: "deepseek-v4-pro", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := l.Complete(context.Background(), alchemy.LLMRequest{Prompt: "read the README", JSON: true})
+	if err == nil || !strings.Contains(err.Error(), "length") {
+		t.Fatalf("truncated completion was accepted: response=%+v error=%v", resp, err)
+	}
+	if resp.Text != "" || resp.Tokens != 18059 {
+		t.Fatalf("partial content must be withheld and actual usage kept: %+v", resp)
+	}
+}
 
 // capture is what a test server saw. Every test in this package asserts on the
 // request as well as the reply: what we send is the half of the contract the

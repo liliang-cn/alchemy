@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+func TestRecognizeRefusesTruncatedTranscription(t *testing.T) {
+	var got capture
+	srv := chatServer(t, &got, `{"choices":[{"finish_reason":"length","message":{"content":"INVOICE 41\nTOTAL"}}]}`)
+	o, err := NewOCR(Endpoint{Name: "vision", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := o.Recognize(context.Background(), []byte{1}, "image/png")
+	if err == nil || text != "" || !strings.Contains(err.Error(), "length") {
+		t.Fatalf("partial page was accepted: text=%q error=%v", text, err)
+	}
+}
+
 // The data URI is the whole request: a vision endpoint given a malformed one
 // answers about nothing, and a wrong media type is a PNG announced as a JPEG,
 // which some providers reject and others decode into noise. So the bytes are

@@ -21,7 +21,8 @@ import (
 // asked under a reviewer's `always` rule is asked a different question from
 // the same chunk asked before anybody had decided anything, and a cache that
 // survived the change would answer the new question with the old opinion.
-const PromptVersion = "extract/2"
+// Invalidate previously cached empty answers produced by the truncated-JSON bug.
+const PromptVersion = "extract/3"
 
 // chunkMarker labels the chunk index in the user prompt.
 //

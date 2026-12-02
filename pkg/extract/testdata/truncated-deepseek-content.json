@@ -1,0 +1,53 @@
+{
+  "entities": [
+    {
+      "type": "Project",
+      "name": "alchemy",
+      "attributes": {
+        "description": "Turns files into a knowledge graph an LLM agent can query, where every record says which file, which chunk and which producer it came from — and whether it was stated by a source or inferred by a model.",
+        "module_path": "github.com/liliang-cn/alchemy",
+        "license": "MIT"
+      }
+    },
+    {
+      "type": "Project",
+      "name": "github.com/liliang-cn/alchemy/connectors",
+      "attributes": {
+        "description": "the six stores"
+      }
+    },
+    {
+      "type": "Project",
+      "name": "github.com/liliang-cn/alchemy/mcp",
+      "attributes": {
+        "description": "MCP server"
+      }
+    },
+    {
+      "type": "Project",
+      "name": "pkg/recall"
+    },
+    {
+      "type": "Project",
+      "name": "sink.Sink"
+    },
+    {
+      "type": "Project",
+      "name": "recall.Reader"
+    },
+    {
+      "type": "Project",
+      "name": "connectors/sinkconform",
+      "attributes": {
+        "description": "ten cases — what a load is"
+      }
+    },
+    {
+      "type": "Project",
+      "name": "connectors/recallconform",
+      "attributes": {
+        "description": "twelve cases — what the eight primitives answer"
+      }
+    },
+    {
+     

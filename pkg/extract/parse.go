@@ -119,12 +119,16 @@ func parseReply(raw string) (reply, error) {
 		return reply{}, fmt.Errorf("the reply contains no JSON object: %s", quoteForError(text))
 	}
 	var lastErr error
+	next := 0
 	for _, s := range starts {
+		if s < next {
+			continue // Nested objects are never separate extraction replies.
+		}
 		obj, ok := balancedObject(text, s)
 		if !ok {
-			lastErr = fmt.Errorf("the JSON object is unterminated, so the reply was truncated or cut off mid-write: %s", quoteForError(text))
-			continue
+			return reply{}, fmt.Errorf("the JSON object is unterminated, so the reply was truncated or cut off mid-write: %s", quoteForError(text))
 		}
+		next = s + len(obj)
 		r, err := decodeReply(obj)
 		if err == nil {
 			return r, nil
@@ -138,13 +142,34 @@ func parseReply(raw string) (reply, error) {
 // on purpose: a reply that is already valid JSON must never be rewritten, or
 // fixing one model's habit corrupts another model's correct answer.
 func decodeReply(obj string) (reply, error) {
-	var r reply
-	if err := json.Unmarshal([]byte(obj), &r); err == nil {
+	r, err := decodeReplyObject(obj)
+	if err == nil {
 		return r, nil
 	}
 	repaired := removeTrailingCommas(singleToDoubleQuotes(obj))
-	if err := json.Unmarshal([]byte(repaired), &r); err != nil {
+	r, err = decodeReplyObject(repaired)
+	if err != nil {
 		return reply{}, fmt.Errorf("the JSON could not be read even after repair: %v", err)
+	}
+	return r, nil
+}
+
+func decodeReplyObject(obj string) (reply, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(obj), &fields); err != nil {
+		return reply{}, err
+	}
+	if len(fields) != 0 {
+		_, entities := fields["entities"]
+		_, relations := fields["relations"]
+		_, guesses := fields["guesses"]
+		if !entities && !relations && !guesses {
+			return reply{}, fmt.Errorf("the JSON object has no extraction fields (entities, relations or guesses)")
+		}
+	}
+	var r reply
+	if err := json.Unmarshal([]byte(obj), &r); err != nil {
+		return reply{}, err
 	}
 	return r, nil
 }

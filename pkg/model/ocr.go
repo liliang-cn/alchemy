@@ -90,8 +90,8 @@ func (o *ocr) Recognize(ctx context.Context, page []byte, mediaType string) (str
 	if err := o.postJSON(ctx, body, &out); err != nil {
 		return "", err
 	}
-	if len(out.Choices) == 0 {
-		return "", fmt.Errorf("model %q at %s: the reply carried no choices", o.name, o.baseURL+o.path)
+	if err := out.completionError(); err != nil {
+		return "", fmt.Errorf("model %q at %s: %w", o.name, o.baseURL+o.path, err)
 	}
 	// An empty transcription is returned as empty and not as an error: a page
 	// with no text is a fact, and §5's contract is that the caller decides it

@@ -51,13 +51,28 @@ type chatMessage struct {
 
 type chatResponse struct {
 	Choices []struct {
-		Message struct {
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
 		TotalTokens int `json:"total_tokens"`
 	} `json:"usage"`
+}
+
+// Incomplete text is unusable even when the provider returned valid JSON.
+func (r chatResponse) completionError() error {
+	if len(r.Choices) == 0 {
+		return fmt.Errorf("the reply carried no choices")
+	}
+	switch r.Choices[0].FinishReason {
+	case "length":
+		return fmt.Errorf("the reply was truncated (finish_reason=length); increase max_tokens or reduce the input chunk")
+	case "content_filter", "tool_calls", "function_call":
+		return fmt.Errorf("the reply did not complete a text answer (finish_reason=%s)", r.Choices[0].FinishReason)
+	}
+	return nil
 }
 
 // chatParams are the knobs Options may set on a chat call.
@@ -90,14 +105,14 @@ func (l *llm) Complete(ctx context.Context, req alchemy.LLMRequest) (alchemy.LLM
 	if err := l.postJSON(ctx, body, &out); err != nil {
 		return alchemy.LLMResponse{}, err
 	}
-	if len(out.Choices) == 0 {
-		// Not an empty answer: an endpoint that returned no choice has failed,
-		// and calling that "" hands the extractor a chunk that produced
-		// nothing for a reason nobody recorded.
-		return alchemy.LLMResponse{}, fmt.Errorf("model %q at %s: the reply carried no choices", l.name, l.baseURL+l.path)
+	resp := alchemy.LLMResponse{Tokens: out.Usage.TotalTokens}
+	if err := out.completionError(); err != nil {
+		// Retain usage: the call was paid for even though its content is unusable.
+		return resp, fmt.Errorf("model %q at %s: %w", l.name, l.baseURL+l.path, err)
 	}
 	// Tokens stays 0 when usage is absent — alchemy.ModelCall documents 0 as
 	// "the provider did not report", and an invented count is a wrong number
 	// about money (§7.2).
-	return alchemy.LLMResponse{Text: out.Choices[0].Message.Content, Tokens: out.Usage.TotalTokens}, nil
+	resp.Text = out.Choices[0].Message.Content
+	return resp, nil
 }
