@@ -61,6 +61,31 @@
       }
     },
     "/v1/jobs": {
+      "get": {
+        "summary": "ListJobs is every job this service still holds, newest first: how a\nperson who did not start a job finds it.",
+        "operationId": "Alchemy_ListJobs",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListJobsResponse"
+            }
+          },
+          "401": {
+            "description": "No bearer token, or one the service does not accept.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "Alchemy"
+        ]
+      },
       "post": {
         "summary": "Unary for things that are one question.",
         "operationId": "Alchemy_CreateJob",
@@ -1089,6 +1114,39 @@
       "default": "JOB_STATE_UNSPECIFIED",
       "description": "JobState is where a job is. NEEDS_REVIEW is reachable without review mode\nbeing on, because a conflict always requires a person (§7.3)."
     },
+    "v1JobSummary": {
+      "type": "object",
+      "properties": {
+        "job": {
+          "$ref": "#/definitions/v1Job"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The names of the sources the job was created over. Empty when this node\ndid not admit the job (a clustered store lists every node's jobs)."
+        },
+        "open_items": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Review items nobody has answered yet; non-zero only while the job is\nheld for review on this node."
+        }
+      },
+      "description": "JobSummary is one line of the job list: the job, what it read, and how much\nof its review queue is still unanswered."
+    },
+    "v1ListJobsResponse": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1JobSummary"
+          }
+        }
+      }
+    },
     "v1ModelCall": {
       "type": "object",
       "properties": {
@@ -1677,6 +1735,10 @@
         "answer": {
           "$ref": "#/definitions/v1ReviewAnswer",
           "description": "What somebody already said about this item, when somebody has.\n\nThe queue is a list of questions and it was only ever a list of questions,\nwhich is wrong the moment a reviewer reloads the page: the answers they\ngave five minutes ago are recorded, the job knows them, and the list comes\nback looking untouched. A reviewer who cannot see what they have already\nanswered either answers it again or stops trusting the screen, and one of\nthose is worse than the other.\n\nUnset is unanswered. It is not the same as suppressed_by, which is an\nanswer a rule gave to a class rather than one a person gave to this item —\na reader wanting \"who decided this, and when\" has to be able to tell a\nstanding policy from somebody's name."
+        },
+        "passage": {
+          "type": "string",
+          "description": "The text of the chunk the questioned record was read from, so a reviewer\ncan check the record against what the source said without leaving the\nqueue. Empty for a record that was not read from a chunk (a schema, a\ntable, an assertion). A held job's result is refused, so this is the only\nplace a reviewer of a held job can see the source at all."
         }
       }
     },
@@ -1688,10 +1750,11 @@
         "REVIEW_KIND_VIOLATION",
         "REVIEW_KIND_GUESS",
         "REVIEW_KIND_LOW_CONFIDENCE",
-        "REVIEW_KIND_DUPLICATE"
+        "REVIEW_KIND_DUPLICATE",
+        "REVIEW_KIND_UNCHECKED"
       ],
       "default": "REVIEW_KIND_UNSPECIFIED",
-      "description": "ReviewKind is §5c's ranking table as a set.\n\nThe numbers are wire identity and cannot be reordered, so DUPLICATE is 5\nwhile it ranks fourth — below a guess, because nothing about a duplicate is\nwrong and an unanswered one leaves the graph exactly as the extractor\nproduced it, and above low confidence, because the answer decides what every\nedge on both nodes points at. The rank a client should sort by is on the\nitem; this enum says which question it is, not which is more urgent."
+      "description": "ReviewKind is §5c's ranking table as a set.\n\nThe numbers are wire identity and cannot be reordered, so DUPLICATE is 5\nwhile it ranks fourth — below a guess, because nothing about a duplicate is\nwrong and an unanswered one leaves the graph exactly as the extractor\nproduced it, and above low confidence, because the answer decides what every\nedge on both nodes points at. The rank a client should sort by is on the\nitem; this enum says which question it is, not which is more urgent.\n\n - REVIEW_KIND_UNCHECKED: An inferred record nothing else flagged, queued because the job asked for\nevery inferred record to be looked at (ReviewOptions.all_inferred)."
     },
     "v1ReviewOptions": {
       "type": "object",
@@ -1712,6 +1775,10 @@
             "$ref": "#/definitions/v1ReviewRule"
           },
           "description": "Rules already recorded by an earlier `always`. Carried per job because the\nservice stores nothing between jobs (§4) — the caller keeps its own policy."
+        },
+        "all_inferred": {
+          "type": "boolean",
+          "description": "Queue every inferred record, not only the ones something flagged: a\ncontrolled document is signed off line by line, and a clean run would\notherwise reach nobody. Deterministic records (DDL, CSV, graph imports,\nassertions) still pass straight through. Needs enabled."
         }
       }
     },

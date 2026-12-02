@@ -42,6 +42,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Alchemy_CreateJob_FullMethodName      = "/alchemy.v1.Alchemy/CreateJob"
 	Alchemy_GetJob_FullMethodName         = "/alchemy.v1.Alchemy/GetJob"
+	Alchemy_ListJobs_FullMethodName       = "/alchemy.v1.Alchemy/ListJobs"
 	Alchemy_GetResult_FullMethodName      = "/alchemy.v1.Alchemy/GetResult"
 	Alchemy_StreamResult_FullMethodName   = "/alchemy.v1.Alchemy/StreamResult"
 	Alchemy_DeleteJob_FullMethodName      = "/alchemy.v1.Alchemy/DeleteJob"
@@ -68,6 +69,9 @@ type AlchemyClient interface {
 	// Unary for things that are one question.
 	CreateJob(ctx context.Context, in *CreateJobRequest, opts ...grpc.CallOption) (*Job, error)
 	GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*Job, error)
+	// ListJobs is every job this service still holds, newest first: how a
+	// person who did not start a job finds it.
+	ListJobs(ctx context.Context, in *ListJobsRequest, opts ...grpc.CallOption) (*ListJobsResponse, error)
 	GetResult(ctx context.Context, in *GetResultRequest, opts ...grpc.CallOption) (*Result, error)
 	// A large result is not one message; see §8.4. gRPC's default limit is 4MB
 	// and a large import blows through it, so GetResult refuses a result that
@@ -212,6 +216,16 @@ func (c *alchemyClient) GetJob(ctx context.Context, in *GetJobRequest, opts ...g
 	return out, nil
 }
 
+func (c *alchemyClient) ListJobs(ctx context.Context, in *ListJobsRequest, opts ...grpc.CallOption) (*ListJobsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListJobsResponse)
+	err := c.cc.Invoke(ctx, Alchemy_ListJobs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *alchemyClient) GetResult(ctx context.Context, in *GetResultRequest, opts ...grpc.CallOption) (*Result, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Result)
@@ -350,6 +364,9 @@ type AlchemyServer interface {
 	// Unary for things that are one question.
 	CreateJob(context.Context, *CreateJobRequest) (*Job, error)
 	GetJob(context.Context, *GetJobRequest) (*Job, error)
+	// ListJobs is every job this service still holds, newest first: how a
+	// person who did not start a job finds it.
+	ListJobs(context.Context, *ListJobsRequest) (*ListJobsResponse, error)
 	GetResult(context.Context, *GetResultRequest) (*Result, error)
 	// A large result is not one message; see §8.4. gRPC's default limit is 4MB
 	// and a large import blows through it, so GetResult refuses a result that
@@ -480,6 +497,9 @@ func (UnimplementedAlchemyServer) CreateJob(context.Context, *CreateJobRequest) 
 func (UnimplementedAlchemyServer) GetJob(context.Context, *GetJobRequest) (*Job, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetJob not implemented")
 }
+func (UnimplementedAlchemyServer) ListJobs(context.Context, *ListJobsRequest) (*ListJobsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListJobs not implemented")
+}
 func (UnimplementedAlchemyServer) GetResult(context.Context, *GetResultRequest) (*Result, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetResult not implemented")
 }
@@ -563,6 +583,24 @@ func _Alchemy_GetJob_Handler(srv interface{}, ctx context.Context, dec func(inte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AlchemyServer).GetJob(ctx, req.(*GetJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Alchemy_ListJobs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListJobsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlchemyServer).ListJobs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Alchemy_ListJobs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlchemyServer).ListJobs(ctx, req.(*ListJobsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -725,6 +763,10 @@ var Alchemy_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetJob",
 			Handler:    _Alchemy_GetJob_Handler,
+		},
+		{
+			MethodName: "ListJobs",
+			Handler:    _Alchemy_ListJobs_Handler,
 		},
 		{
 			MethodName: "GetResult",

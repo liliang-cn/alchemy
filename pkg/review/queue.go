@@ -77,9 +77,33 @@ func Queue(rep verify.Report, res alchemy.Result, opts Options) []Item {
 
 	if opts.Reviewing {
 		out = append(out, lowConfidence(rep, opts.MinConfidence, covered(out))...)
+		if opts.All {
+			out = append(out, unchecked(rep, covered(out))...)
+		}
 	}
 
-	return finish(out, opts.Rules)
+	return attachPassages(finish(out, opts.Rules), res.Chunks)
+}
+
+// attachPassages gives each item the text its record was read from. A
+// decision about an extraction is a comparison between what the model wrote
+// and what the source said, and a queue that carried only the first half
+// would be asking the reviewer to take the model's word for the second.
+func attachPassages(items []Item, chunks []alchemy.Chunk) []Item {
+	if len(items) == 0 || len(chunks) == 0 {
+		return items
+	}
+	text := make(map[int]alchemy.Chunk, len(chunks))
+	for _, c := range chunks {
+		text[c.Index] = c
+	}
+	for i := range items {
+		p := items[i].Provenance
+		if c, ok := text[p.Chunk]; ok && p.Chunk >= 0 && (c.Source == "" || c.Source == p.Source) {
+			items[i].Passage = c.Text
+		}
+	}
+	return items
 }
 
 // finish attaches the rule that already answered each item, and numbers them.
@@ -311,6 +335,46 @@ func lowConfidence(rep verify.Report, min float64, taken map[Ref]bool) []Item {
 // so", and a Confidence of zero is not a model saying it was unsure — it is a
 // producer that reports no confidence at all, including every deterministic
 // one. Treating silence as doubt would put the whole graph in the queue.
+// unchecked queues every inferred record not already in the queue. Each is
+// the same question as a low-confidence item — keep, drop or correct this
+// record — asked for a different reason, which is why it has its own kind:
+// a reviewer told "the model was unsure" about a record whose model never
+// said so has been told something false.
+func unchecked(rep verify.Report, taken map[Ref]bool) []Item {
+	var out []Item
+	for _, e := range rep.Entities {
+		ref := entityRef(e)
+		if e.Provenance.Producer.Deterministic() || taken[ref] {
+			continue
+		}
+		out = append(out, Item{
+			ID:         fmt.Sprintf("unchecked/entity/%s", e.ID),
+			Kind:       KindUnchecked,
+			Subject:    e.ID,
+			Summary:    fmt.Sprintf("entity %q (%s) was proposed by %s", e.Name, e.Type, model(e.Provenance)),
+			Shape:      uncheckedShape(string(RefEntity), e.Type, e.Provenance),
+			Provenance: e.Provenance,
+			Targets:    []Ref{ref},
+		})
+	}
+	for _, r := range rep.Relations {
+		ref := relationRef(r)
+		if r.Provenance.Producer.Deterministic() || taken[ref] {
+			continue
+		}
+		out = append(out, Item{
+			ID:         fmt.Sprintf("unchecked/relation/%s", directedSubject(r)),
+			Kind:       KindUnchecked,
+			Subject:    directedSubject(r),
+			Summary:    fmt.Sprintf("%s was proposed by %s", directedSubject(r), model(r.Provenance)),
+			Shape:      uncheckedShape(string(RefRelation), r.Type, r.Provenance),
+			Provenance: r.Provenance,
+			Targets:    []Ref{ref},
+		})
+	}
+	return out
+}
+
 func unsure(p alchemy.Provenance, min float64) bool {
 	return !p.Producer.Deterministic() && p.Confidence > 0 && p.Confidence < min
 }

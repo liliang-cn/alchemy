@@ -245,6 +245,14 @@ func authoredShape(shape string) (Kind, error) {
 			return "", tooWide(shape, "the type it is about", `every unsure record this producer proposes`)
 		}
 		rebuilt = lowConfidenceShape(positional[0], fields["type"], prov)
+	case KindUnchecked:
+		if len(positional) != 1 || (positional[0] != string(RefEntity) && positional[0] != string(RefRelation)) {
+			return "", fmt.Errorf("review: the authored rule %q does not say whether it is about an entity or a relation, as in %q", shape, "unchecked/relation/type=DEPLOYED_ON/producer=llm-extract")
+		}
+		if fields["type"] == "" {
+			return "", tooWide(shape, "the type it is about", `every record this producer proposes`)
+		}
+		rebuilt = uncheckedShape(positional[0], fields["type"], prov)
 	}
 	if rebuilt != shape {
 		return "", fmt.Errorf("review: the authored rule %q is not a shape this service builds; the queue would have written %q, and a shape that differs by one character matches nothing forever without ever saying so", shape, rebuilt)
@@ -318,10 +326,10 @@ func segments(parts []string) (map[string]string, []string, error) {
 
 func kindOf(word string) (Kind, error) {
 	switch k := Kind(word); k {
-	case KindConflict, KindViolation, KindGuess, KindDuplicate, KindLowConfidence:
+	case KindConflict, KindViolation, KindGuess, KindDuplicate, KindLowConfidence, KindUnchecked:
 		return k, nil
 	default:
-		return "", fmt.Errorf("review: %q is not a kind of question this service asks; a shape begins with one of %q, %q, %q, %q or %q", word, KindConflict, KindViolation, KindGuess, KindDuplicate, KindLowConfidence)
+		return "", fmt.Errorf("review: %q is not a kind of question this service asks; a shape begins with one of %q, %q, %q, %q, %q or %q", word, KindConflict, KindViolation, KindGuess, KindDuplicate, KindLowConfidence, KindUnchecked)
 	}
 }
 

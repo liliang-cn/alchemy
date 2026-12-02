@@ -97,3 +97,43 @@ func TestARuleThatCannotExplainItselfIsRefusedAtCreate(t *testing.T) {
 		})
 	}
 }
+
+// all_inferred asks for every record to be looked at. Without review on,
+// nobody would be asked, and a sign-off nobody gave is refused at create.
+func TestAllInferredWithoutReviewIsRefusedAtCreate(t *testing.T) {
+	cli := dial(t, harness{})
+	src := upload(t, cli, "manual.md", alchemyv1.SourceKind_SOURCE_KIND_DOCUMENT, []byte("text"))
+	_, err := cli.CreateJob(authed(context.Background()), &alchemyv1.CreateJobRequest{
+		SourceIds: []string{src}, Ontology: "sds",
+		Review: &alchemyv1.ReviewOptions{AllInferred: true},
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("CreateJob = %v, want InvalidArgument", err)
+	}
+}
+
+// A person who did not start a job finds it in the list, newest first, with
+// the names of the files it read.
+func TestListJobsShowsEveryJobNewestFirstWithItsSources(t *testing.T) {
+	cli := dial(t, harness{})
+	ctx := authed(context.Background())
+	var ids []string
+	for _, name := range []string{"first.md", "second.md"} {
+		src := upload(t, cli, name, alchemyv1.SourceKind_SOURCE_KIND_DOCUMENT, []byte("text"))
+		j, err := cli.CreateJob(ctx, &alchemyv1.CreateJobRequest{SourceIds: []string{src}, Ontology: "sds"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, j.GetId())
+	}
+	got, err := cli.ListJobs(ctx, &alchemyv1.ListJobsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.GetJobs()) != 2 || got.GetJobs()[0].GetJob().GetId() != ids[1] || got.GetJobs()[1].GetJob().GetId() != ids[0] {
+		t.Fatalf("list = %v, want %s then %s", got.GetJobs(), ids[1], ids[0])
+	}
+	if srcs := got.GetJobs()[0].GetSources(); len(srcs) != 1 || srcs[0] != "second.md" {
+		t.Fatalf("sources = %v, want [second.md]", srcs)
+	}
+}

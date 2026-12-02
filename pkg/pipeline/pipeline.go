@@ -123,6 +123,9 @@ type Request struct {
 	// low-confidence in review mode. Zero queues none: pkg/review refuses to
 	// invent a threshold on a caller's behalf, and so does this.
 	MinConfidence float64
+	// ReviewAll queues every inferred record in review mode, not only the
+	// ones something flagged. See review.Options.All.
+	ReviewAll bool
 	// Budget bounds how many calls are in flight against one model endpoint
 	// (§8.2). It is optional, and it reaches the stages the only way pkg/budget
 	// allows: the models are wrapped before the first stage runs, so no stage

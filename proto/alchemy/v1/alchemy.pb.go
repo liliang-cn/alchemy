@@ -454,6 +454,9 @@ const (
 	ReviewKind_REVIEW_KIND_GUESS          ReviewKind = 3
 	ReviewKind_REVIEW_KIND_LOW_CONFIDENCE ReviewKind = 4
 	ReviewKind_REVIEW_KIND_DUPLICATE      ReviewKind = 5
+	// An inferred record nothing else flagged, queued because the job asked for
+	// every inferred record to be looked at (ReviewOptions.all_inferred).
+	ReviewKind_REVIEW_KIND_UNCHECKED ReviewKind = 6
 )
 
 // Enum value maps for ReviewKind.
@@ -465,6 +468,7 @@ var (
 		3: "REVIEW_KIND_GUESS",
 		4: "REVIEW_KIND_LOW_CONFIDENCE",
 		5: "REVIEW_KIND_DUPLICATE",
+		6: "REVIEW_KIND_UNCHECKED",
 	}
 	ReviewKind_value = map[string]int32{
 		"REVIEW_KIND_UNSPECIFIED":    0,
@@ -473,6 +477,7 @@ var (
 		"REVIEW_KIND_GUESS":          3,
 		"REVIEW_KIND_LOW_CONFIDENCE": 4,
 		"REVIEW_KIND_DUPLICATE":      5,
+		"REVIEW_KIND_UNCHECKED":      6,
 	}
 )
 
@@ -950,7 +955,12 @@ type ReviewOptions struct {
 	MinConfidence float64 `protobuf:"fixed64,2,opt,name=min_confidence,json=minConfidence,proto3" json:"min_confidence,omitempty"`
 	// Rules already recorded by an earlier `always`. Carried per job because the
 	// service stores nothing between jobs (§4) — the caller keeps its own policy.
-	Rules         []*ReviewRule `protobuf:"bytes,3,rep,name=rules,proto3" json:"rules,omitempty"`
+	Rules []*ReviewRule `protobuf:"bytes,3,rep,name=rules,proto3" json:"rules,omitempty"`
+	// Queue every inferred record, not only the ones something flagged: a
+	// controlled document is signed off line by line, and a clean run would
+	// otherwise reach nobody. Deterministic records (DDL, CSV, graph imports,
+	// assertions) still pass straight through. Needs enabled.
+	AllInferred   bool `protobuf:"varint,4,opt,name=all_inferred,json=allInferred,proto3" json:"all_inferred,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1004,6 +1014,13 @@ func (x *ReviewOptions) GetRules() []*ReviewRule {
 		return x.Rules
 	}
 	return nil
+}
+
+func (x *ReviewOptions) GetAllInferred() bool {
+	if x != nil {
+		return x.AllInferred
+	}
+	return false
 }
 
 // ReviewRule is a class of question that has already been answered: either by
@@ -1358,6 +1375,152 @@ func (x *GetJobRequest) GetJobId() string {
 	return ""
 }
 
+type ListJobsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListJobsRequest) Reset() {
+	*x = ListJobsRequest{}
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListJobsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListJobsRequest) ProtoMessage() {}
+
+func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListJobsRequest.ProtoReflect.Descriptor instead.
+func (*ListJobsRequest) Descriptor() ([]byte, []int) {
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{8}
+}
+
+type ListJobsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Jobs          []*JobSummary          `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListJobsResponse) Reset() {
+	*x = ListJobsResponse{}
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListJobsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListJobsResponse) ProtoMessage() {}
+
+func (x *ListJobsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListJobsResponse.ProtoReflect.Descriptor instead.
+func (*ListJobsResponse) Descriptor() ([]byte, []int) {
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ListJobsResponse) GetJobs() []*JobSummary {
+	if x != nil {
+		return x.Jobs
+	}
+	return nil
+}
+
+// JobSummary is one line of the job list: the job, what it read, and how much
+// of its review queue is still unanswered.
+type JobSummary struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Job   *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	// The names of the sources the job was created over. Empty when this node
+	// did not admit the job (a clustered store lists every node's jobs).
+	Sources []string `protobuf:"bytes,2,rep,name=sources,proto3" json:"sources,omitempty"`
+	// Review items nobody has answered yet; non-zero only while the job is
+	// held for review on this node.
+	OpenItems     int32 `protobuf:"varint,3,opt,name=open_items,json=openItems,proto3" json:"open_items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobSummary) Reset() {
+	*x = JobSummary{}
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobSummary) ProtoMessage() {}
+
+func (x *JobSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobSummary.ProtoReflect.Descriptor instead.
+func (*JobSummary) Descriptor() ([]byte, []int) {
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *JobSummary) GetJob() *Job {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *JobSummary) GetSources() []string {
+	if x != nil {
+		return x.Sources
+	}
+	return nil
+}
+
+func (x *JobSummary) GetOpenItems() int32 {
+	if x != nil {
+		return x.OpenItems
+	}
+	return 0
+}
+
 type DeleteJobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
@@ -1367,7 +1530,7 @@ type DeleteJobRequest struct {
 
 func (x *DeleteJobRequest) Reset() {
 	*x = DeleteJobRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[8]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1379,7 +1542,7 @@ func (x *DeleteJobRequest) String() string {
 func (*DeleteJobRequest) ProtoMessage() {}
 
 func (x *DeleteJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[8]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1392,7 +1555,7 @@ func (x *DeleteJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteJobRequest.ProtoReflect.Descriptor instead.
 func (*DeleteJobRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{8}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DeleteJobRequest) GetJobId() string {
@@ -1411,7 +1574,7 @@ type WatchJobRequest struct {
 
 func (x *WatchJobRequest) Reset() {
 	*x = WatchJobRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[9]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1423,7 +1586,7 @@ func (x *WatchJobRequest) String() string {
 func (*WatchJobRequest) ProtoMessage() {}
 
 func (x *WatchJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[9]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1436,7 +1599,7 @@ func (x *WatchJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchJobRequest.ProtoReflect.Descriptor instead.
 func (*WatchJobRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{9}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WatchJobRequest) GetJobId() string {
@@ -1458,7 +1621,7 @@ type GetResultRequest struct {
 
 func (x *GetResultRequest) Reset() {
 	*x = GetResultRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[10]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1470,7 +1633,7 @@ func (x *GetResultRequest) String() string {
 func (*GetResultRequest) ProtoMessage() {}
 
 func (x *GetResultRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[10]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1483,7 +1646,7 @@ func (x *GetResultRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResultRequest.ProtoReflect.Descriptor instead.
 func (*GetResultRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{10}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetResultRequest) GetJobId() string {
@@ -1516,7 +1679,7 @@ type SourceChunk struct {
 
 func (x *SourceChunk) Reset() {
 	*x = SourceChunk{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[11]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1528,7 +1691,7 @@ func (x *SourceChunk) String() string {
 func (*SourceChunk) ProtoMessage() {}
 
 func (x *SourceChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[11]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1541,7 +1704,7 @@ func (x *SourceChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceChunk.ProtoReflect.Descriptor instead.
 func (*SourceChunk) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{11}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SourceChunk) GetName() string {
@@ -1587,7 +1750,7 @@ type Source struct {
 
 func (x *Source) Reset() {
 	*x = Source{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[12]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1599,7 +1762,7 @@ func (x *Source) String() string {
 func (*Source) ProtoMessage() {}
 
 func (x *Source) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[12]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1612,7 +1775,7 @@ func (x *Source) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Source.ProtoReflect.Descriptor instead.
 func (*Source) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{12}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Source) GetId() string {
@@ -1709,7 +1872,7 @@ type Provenance struct {
 
 func (x *Provenance) Reset() {
 	*x = Provenance{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[13]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1721,7 +1884,7 @@ func (x *Provenance) String() string {
 func (*Provenance) ProtoMessage() {}
 
 func (x *Provenance) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[13]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1734,7 +1897,7 @@ func (x *Provenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Provenance.ProtoReflect.Descriptor instead.
 func (*Provenance) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{13}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Provenance) GetSource() string {
@@ -1841,7 +2004,7 @@ type Entity struct {
 
 func (x *Entity) Reset() {
 	*x = Entity{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[14]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1853,7 +2016,7 @@ func (x *Entity) String() string {
 func (*Entity) ProtoMessage() {}
 
 func (x *Entity) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[14]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1866,7 +2029,7 @@ func (x *Entity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Entity.ProtoReflect.Descriptor instead.
 func (*Entity) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{14}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Entity) GetId() string {
@@ -1931,7 +2094,7 @@ type Relation struct {
 
 func (x *Relation) Reset() {
 	*x = Relation{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[15]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1943,7 +2106,7 @@ func (x *Relation) String() string {
 func (*Relation) ProtoMessage() {}
 
 func (x *Relation) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[15]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1956,7 +2119,7 @@ func (x *Relation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Relation.ProtoReflect.Descriptor instead.
 func (*Relation) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{15}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Relation) GetFrom() string {
@@ -2016,7 +2179,7 @@ type Chunk struct {
 
 func (x *Chunk) Reset() {
 	*x = Chunk{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[16]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2028,7 +2191,7 @@ func (x *Chunk) String() string {
 func (*Chunk) ProtoMessage() {}
 
 func (x *Chunk) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[16]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2041,7 +2204,7 @@ func (x *Chunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chunk.ProtoReflect.Descriptor instead.
 func (*Chunk) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{16}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Chunk) GetIndex() int32 {
@@ -2104,7 +2267,7 @@ type Vector struct {
 
 func (x *Vector) Reset() {
 	*x = Vector{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[17]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2116,7 +2279,7 @@ func (x *Vector) String() string {
 func (*Vector) ProtoMessage() {}
 
 func (x *Vector) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[17]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2129,7 +2292,7 @@ func (x *Vector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vector.ProtoReflect.Descriptor instead.
 func (*Vector) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{17}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Vector) GetChunk() int32 {
@@ -2181,7 +2344,7 @@ type Violation struct {
 
 func (x *Violation) Reset() {
 	*x = Violation{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[18]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2193,7 +2356,7 @@ func (x *Violation) String() string {
 func (*Violation) ProtoMessage() {}
 
 func (x *Violation) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[18]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2206,7 +2369,7 @@ func (x *Violation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Violation.ProtoReflect.Descriptor instead.
 func (*Violation) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{18}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Violation) GetKind() ViolationKind {
@@ -2259,7 +2422,7 @@ type Guess struct {
 
 func (x *Guess) Reset() {
 	*x = Guess{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[19]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2271,7 +2434,7 @@ func (x *Guess) String() string {
 func (*Guess) ProtoMessage() {}
 
 func (x *Guess) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[19]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2284,7 +2447,7 @@ func (x *Guess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Guess.ProtoReflect.Descriptor instead.
 func (*Guess) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{19}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Guess) GetField() string {
@@ -2349,7 +2512,7 @@ type Claim struct {
 
 func (x *Claim) Reset() {
 	*x = Claim{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[20]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2361,7 +2524,7 @@ func (x *Claim) String() string {
 func (*Claim) ProtoMessage() {}
 
 func (x *Claim) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[20]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2374,7 +2537,7 @@ func (x *Claim) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Claim.ProtoReflect.Descriptor instead.
 func (*Claim) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{20}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Claim) GetStatement() string {
@@ -2415,7 +2578,7 @@ type Conflict struct {
 
 func (x *Conflict) Reset() {
 	*x = Conflict{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[21]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2427,7 +2590,7 @@ func (x *Conflict) String() string {
 func (*Conflict) ProtoMessage() {}
 
 func (x *Conflict) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[21]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2440,7 +2603,7 @@ func (x *Conflict) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Conflict.ProtoReflect.Descriptor instead.
 func (*Conflict) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{21}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Conflict) GetKind() ConflictKind {
@@ -2505,7 +2668,7 @@ type Duplicate struct {
 
 func (x *Duplicate) Reset() {
 	*x = Duplicate{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[22]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2517,7 +2680,7 @@ func (x *Duplicate) String() string {
 func (*Duplicate) ProtoMessage() {}
 
 func (x *Duplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[22]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2530,7 +2693,7 @@ func (x *Duplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Duplicate.ProtoReflect.Descriptor instead.
 func (*Duplicate) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{22}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Duplicate) GetSignal() DuplicateSignal {
@@ -2583,7 +2746,7 @@ type DuplicateSide struct {
 
 func (x *DuplicateSide) Reset() {
 	*x = DuplicateSide{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[23]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2595,7 +2758,7 @@ func (x *DuplicateSide) String() string {
 func (*DuplicateSide) ProtoMessage() {}
 
 func (x *DuplicateSide) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[23]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2608,7 +2771,7 @@ func (x *DuplicateSide) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DuplicateSide.ProtoReflect.Descriptor instead.
 func (*DuplicateSide) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{23}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *DuplicateSide) GetId() string {
@@ -2685,7 +2848,7 @@ type Counts struct {
 
 func (x *Counts) Reset() {
 	*x = Counts{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[24]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2697,7 +2860,7 @@ func (x *Counts) String() string {
 func (*Counts) ProtoMessage() {}
 
 func (x *Counts) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[24]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2710,7 +2873,7 @@ func (x *Counts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Counts.ProtoReflect.Descriptor instead.
 func (*Counts) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{24}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Counts) GetEntities() int32 {
@@ -2818,7 +2981,7 @@ type ModelCall struct {
 
 func (x *ModelCall) Reset() {
 	*x = ModelCall{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[25]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2830,7 +2993,7 @@ func (x *ModelCall) String() string {
 func (*ModelCall) ProtoMessage() {}
 
 func (x *ModelCall) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[25]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2843,7 +3006,7 @@ func (x *ModelCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelCall.ProtoReflect.Descriptor instead.
 func (*ModelCall) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{25}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ModelCall) GetModel() string {
@@ -2887,7 +3050,7 @@ type Unread struct {
 
 func (x *Unread) Reset() {
 	*x = Unread{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[26]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2899,7 +3062,7 @@ func (x *Unread) String() string {
 func (*Unread) ProtoMessage() {}
 
 func (x *Unread) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[26]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2912,7 +3075,7 @@ func (x *Unread) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unread.ProtoReflect.Descriptor instead.
 func (*Unread) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{26}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Unread) GetSource() string {
@@ -2995,7 +3158,7 @@ type Result struct {
 
 func (x *Result) Reset() {
 	*x = Result{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[27]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3007,7 +3170,7 @@ func (x *Result) String() string {
 func (*Result) ProtoMessage() {}
 
 func (x *Result) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[27]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3020,7 +3183,7 @@ func (x *Result) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Result.ProtoReflect.Descriptor instead.
 func (*Result) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{27}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Result) GetJob() string {
@@ -3156,7 +3319,7 @@ type StandingRule struct {
 
 func (x *StandingRule) Reset() {
 	*x = StandingRule{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[28]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3168,7 +3331,7 @@ func (x *StandingRule) String() string {
 func (*StandingRule) ProtoMessage() {}
 
 func (x *StandingRule) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[28]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3181,7 +3344,7 @@ func (x *StandingRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StandingRule.ProtoReflect.Descriptor instead.
 func (*StandingRule) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{28}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *StandingRule) GetName() string {
@@ -3219,7 +3382,7 @@ type RuleSet struct {
 
 func (x *RuleSet) Reset() {
 	*x = RuleSet{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[29]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3231,7 +3394,7 @@ func (x *RuleSet) String() string {
 func (*RuleSet) ProtoMessage() {}
 
 func (x *RuleSet) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[29]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3244,7 +3407,7 @@ func (x *RuleSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleSet.ProtoReflect.Descriptor instead.
 func (*RuleSet) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{29}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RuleSet) GetName() string {
@@ -3303,7 +3466,7 @@ type ResultPage struct {
 
 func (x *ResultPage) Reset() {
 	*x = ResultPage{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[30]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3315,7 +3478,7 @@ func (x *ResultPage) String() string {
 func (*ResultPage) ProtoMessage() {}
 
 func (x *ResultPage) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[30]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3328,7 +3491,7 @@ func (x *ResultPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResultPage.ProtoReflect.Descriptor instead.
 func (*ResultPage) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{30}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ResultPage) GetPage() int32 {
@@ -3481,7 +3644,7 @@ type JobEvent struct {
 
 func (x *JobEvent) Reset() {
 	*x = JobEvent{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[31]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3493,7 +3656,7 @@ func (x *JobEvent) String() string {
 func (*JobEvent) ProtoMessage() {}
 
 func (x *JobEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[31]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3506,7 +3669,7 @@ func (x *JobEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobEvent.ProtoReflect.Descriptor instead.
 func (*JobEvent) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{31}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *JobEvent) GetAt() *timestamppb.Timestamp {
@@ -3593,7 +3756,7 @@ type Ref struct {
 
 func (x *Ref) Reset() {
 	*x = Ref{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[32]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3605,7 +3768,7 @@ func (x *Ref) String() string {
 func (*Ref) ProtoMessage() {}
 
 func (x *Ref) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[32]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3618,7 +3781,7 @@ func (x *Ref) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ref.ProtoReflect.Descriptor instead.
 func (*Ref) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{32}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Ref) GetKind() RefKind {
@@ -3703,14 +3866,20 @@ type ReviewItem struct {
 	// answer a rule gave to a class rather than one a person gave to this item —
 	// a reader wanting "who decided this, and when" has to be able to tell a
 	// standing policy from somebody's name.
-	Answer        *ReviewAnswer `protobuf:"bytes,12,opt,name=answer,proto3" json:"answer,omitempty"`
+	Answer *ReviewAnswer `protobuf:"bytes,12,opt,name=answer,proto3" json:"answer,omitempty"`
+	// The text of the chunk the questioned record was read from, so a reviewer
+	// can check the record against what the source said without leaving the
+	// queue. Empty for a record that was not read from a chunk (a schema, a
+	// table, an assertion). A held job's result is refused, so this is the only
+	// place a reviewer of a held job can see the source at all.
+	Passage       string `protobuf:"bytes,13,opt,name=passage,proto3" json:"passage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReviewItem) Reset() {
 	*x = ReviewItem{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[33]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3722,7 +3891,7 @@ func (x *ReviewItem) String() string {
 func (*ReviewItem) ProtoMessage() {}
 
 func (x *ReviewItem) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[33]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3735,7 +3904,7 @@ func (x *ReviewItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewItem.ProtoReflect.Descriptor instead.
 func (*ReviewItem) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{33}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ReviewItem) GetJobId() string {
@@ -3822,6 +3991,13 @@ func (x *ReviewItem) GetAnswer() *ReviewAnswer {
 	return nil
 }
 
+func (x *ReviewItem) GetPassage() string {
+	if x != nil {
+		return x.Passage
+	}
+	return ""
+}
+
 // ReviewAnswer is one recorded decision, as read back rather than as given.
 //
 // It carries no Edit. An edit is what the answer did to the record and the
@@ -3842,7 +4018,7 @@ type ReviewAnswer struct {
 
 func (x *ReviewAnswer) Reset() {
 	*x = ReviewAnswer{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[34]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3854,7 +4030,7 @@ func (x *ReviewAnswer) String() string {
 func (*ReviewAnswer) ProtoMessage() {}
 
 func (x *ReviewAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[34]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3867,7 +4043,7 @@ func (x *ReviewAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewAnswer.ProtoReflect.Descriptor instead.
 func (*ReviewAnswer) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{34}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ReviewAnswer) GetVerb() ReviewVerb {
@@ -3923,7 +4099,7 @@ type Edit struct {
 
 func (x *Edit) Reset() {
 	*x = Edit{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[35]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3935,7 +4111,7 @@ func (x *Edit) String() string {
 func (*Edit) ProtoMessage() {}
 
 func (x *Edit) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[35]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3948,7 +4124,7 @@ func (x *Edit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Edit.ProtoReflect.Descriptor instead.
 func (*Edit) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{35}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Edit) GetType() string {
@@ -3996,7 +4172,7 @@ type ListFindingsRequest struct {
 
 func (x *ListFindingsRequest) Reset() {
 	*x = ListFindingsRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[36]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4008,7 +4184,7 @@ func (x *ListFindingsRequest) String() string {
 func (*ListFindingsRequest) ProtoMessage() {}
 
 func (x *ListFindingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[36]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4021,7 +4197,7 @@ func (x *ListFindingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFindingsRequest.ProtoReflect.Descriptor instead.
 func (*ListFindingsRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{36}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListFindingsRequest) GetJobId() string {
@@ -4052,7 +4228,7 @@ type Findings struct {
 
 func (x *Findings) Reset() {
 	*x = Findings{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[37]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4064,7 +4240,7 @@ func (x *Findings) String() string {
 func (*Findings) ProtoMessage() {}
 
 func (x *Findings) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[37]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4077,7 +4253,7 @@ func (x *Findings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Findings.ProtoReflect.Descriptor instead.
 func (*Findings) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{37}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *Findings) GetJobId() string {
@@ -4125,7 +4301,7 @@ type DecideRequest struct {
 
 func (x *DecideRequest) Reset() {
 	*x = DecideRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[38]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4137,7 +4313,7 @@ func (x *DecideRequest) String() string {
 func (*DecideRequest) ProtoMessage() {}
 
 func (x *DecideRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[38]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4150,7 +4326,7 @@ func (x *DecideRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideRequest.ProtoReflect.Descriptor instead.
 func (*DecideRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{38}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DecideRequest) GetJobId() string {
@@ -4190,7 +4366,7 @@ type DecideResponse struct {
 
 func (x *DecideResponse) Reset() {
 	*x = DecideResponse{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[39]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4202,7 +4378,7 @@ func (x *DecideResponse) String() string {
 func (*DecideResponse) ProtoMessage() {}
 
 func (x *DecideResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[39]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4215,7 +4391,7 @@ func (x *DecideResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideResponse.ProtoReflect.Descriptor instead.
 func (*DecideResponse) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{39}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *DecideResponse) GetJobId() string {
@@ -4263,7 +4439,7 @@ type DecisionRejection struct {
 
 func (x *DecisionRejection) Reset() {
 	*x = DecisionRejection{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[40]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4275,7 +4451,7 @@ func (x *DecisionRejection) String() string {
 func (*DecisionRejection) ProtoMessage() {}
 
 func (x *DecisionRejection) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[40]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4288,7 +4464,7 @@ func (x *DecisionRejection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecisionRejection.ProtoReflect.Descriptor instead.
 func (*DecisionRejection) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{40}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *DecisionRejection) GetItemId() string {
@@ -4340,7 +4516,7 @@ type AssertRequest struct {
 
 func (x *AssertRequest) Reset() {
 	*x = AssertRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[41]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4352,7 +4528,7 @@ func (x *AssertRequest) String() string {
 func (*AssertRequest) ProtoMessage() {}
 
 func (x *AssertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[41]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4365,7 +4541,7 @@ func (x *AssertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssertRequest.ProtoReflect.Descriptor instead.
 func (*AssertRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{41}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *AssertRequest) GetEntities() []*Entity {
@@ -4444,7 +4620,7 @@ type ExtendOntologyRequest struct {
 
 func (x *ExtendOntologyRequest) Reset() {
 	*x = ExtendOntologyRequest{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[42]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4456,7 +4632,7 @@ func (x *ExtendOntologyRequest) String() string {
 func (*ExtendOntologyRequest) ProtoMessage() {}
 
 func (x *ExtendOntologyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[42]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4469,7 +4645,7 @@ func (x *ExtendOntologyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtendOntologyRequest.ProtoReflect.Descriptor instead.
 func (*ExtendOntologyRequest) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{42}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ExtendOntologyRequest) GetOntology() string {
@@ -4522,7 +4698,7 @@ type ExtendOntologyResponse struct {
 
 func (x *ExtendOntologyResponse) Reset() {
 	*x = ExtendOntologyResponse{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[43]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4534,7 +4710,7 @@ func (x *ExtendOntologyResponse) String() string {
 func (*ExtendOntologyResponse) ProtoMessage() {}
 
 func (x *ExtendOntologyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[43]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4547,7 +4723,7 @@ func (x *ExtendOntologyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtendOntologyResponse.ProtoReflect.Descriptor instead.
 func (*ExtendOntologyResponse) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{43}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ExtendOntologyResponse) GetOntology() string {
@@ -4581,7 +4757,7 @@ type Supersedes struct {
 
 func (x *Supersedes) Reset() {
 	*x = Supersedes{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[44]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4593,7 +4769,7 @@ func (x *Supersedes) String() string {
 func (*Supersedes) ProtoMessage() {}
 
 func (x *Supersedes) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[44]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4606,7 +4782,7 @@ func (x *Supersedes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Supersedes.ProtoReflect.Descriptor instead.
 func (*Supersedes) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{44}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *Supersedes) GetRetires() string {
@@ -4651,7 +4827,7 @@ type Supersession struct {
 
 func (x *Supersession) Reset() {
 	*x = Supersession{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[45]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4663,7 +4839,7 @@ func (x *Supersession) String() string {
 func (*Supersession) ProtoMessage() {}
 
 func (x *Supersession) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[45]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4676,7 +4852,7 @@ func (x *Supersession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Supersession.ProtoReflect.Descriptor instead.
 func (*Supersession) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{45}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *Supersession) GetRetires() string {
@@ -4752,7 +4928,7 @@ type Proposal struct {
 
 func (x *Proposal) Reset() {
 	*x = Proposal{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[46]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4764,7 +4940,7 @@ func (x *Proposal) String() string {
 func (*Proposal) ProtoMessage() {}
 
 func (x *Proposal) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[46]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4777,7 +4953,7 @@ func (x *Proposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Proposal.ProtoReflect.Descriptor instead.
 func (*Proposal) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{46}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *Proposal) GetKind() ProposalKind {
@@ -4871,7 +5047,7 @@ type ReviewDecision struct {
 
 func (x *ReviewDecision) Reset() {
 	*x = ReviewDecision{}
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[47]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4883,7 +5059,7 @@ func (x *ReviewDecision) String() string {
 func (*ReviewDecision) ProtoMessage() {}
 
 func (x *ReviewDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_alchemy_v1_alchemy_proto_msgTypes[47]
+	mi := &file_alchemy_v1_alchemy_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4896,7 +5072,7 @@ func (x *ReviewDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewDecision.ProtoReflect.Descriptor instead.
 func (*ReviewDecision) Descriptor() ([]byte, []int) {
-	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{47}
+	return file_alchemy_v1_alchemy_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ReviewDecision) GetJobId() string {
@@ -4969,11 +5145,12 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\bChunking\x12\x1a\n" +
 	"\bstrategy\x18\x01 \x01(\tR\bstrategy\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x05R\x04size\x12\x18\n" +
-	"\aoverlap\x18\x03 \x01(\x05R\aoverlap\"~\n" +
+	"\aoverlap\x18\x03 \x01(\x05R\aoverlap\"\xa1\x01\n" +
 	"\rReviewOptions\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12%\n" +
 	"\x0emin_confidence\x18\x02 \x01(\x01R\rminConfidence\x12,\n" +
-	"\x05rules\x18\x03 \x03(\v2\x16.alchemy.v1.ReviewRuleR\x05rules\"\xc8\x01\n" +
+	"\x05rules\x18\x03 \x03(\v2\x16.alchemy.v1.ReviewRuleR\x05rules\x12!\n" +
+	"\fall_inferred\x18\x04 \x01(\bR\vallInferred\"\xc8\x01\n" +
 	"\n" +
 	"ReviewRule\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12*\n" +
@@ -5001,7 +5178,16 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x05stage\x18\x05 \x01(\tR\x05stage\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\"&\n" +
 	"\rGetJobRequest\x12\x15\n" +
-	"\x06job_id\x18\x01 \x01(\tR\x05jobId\")\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"\x11\n" +
+	"\x0fListJobsRequest\">\n" +
+	"\x10ListJobsResponse\x12*\n" +
+	"\x04jobs\x18\x01 \x03(\v2\x16.alchemy.v1.JobSummaryR\x04jobs\"h\n" +
+	"\n" +
+	"JobSummary\x12!\n" +
+	"\x03job\x18\x01 \x01(\v2\x0f.alchemy.v1.JobR\x03job\x12\x18\n" +
+	"\asources\x18\x02 \x03(\tR\asources\x12\x1d\n" +
+	"\n" +
+	"open_items\x18\x03 \x01(\x05R\topenItems\")\n" +
 	"\x10DeleteJobRequest\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"(\n" +
 	"\x0fWatchJobRequest\x12\x15\n" +
@@ -5217,7 +5403,7 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x03key\x18\a \x01(\tR\x03key\x126\n" +
 	"\n" +
 	"provenance\x18\x06 \x01(\v2\x16.alchemy.v1.ProvenanceR\n" +
-	"provenance\"\xa5\x03\n" +
+	"provenance\"\xbf\x03\n" +
 	"\n" +
 	"ReviewItem\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x0e\n" +
@@ -5234,7 +5420,8 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\n" +
 	"provenance\x18\v \x01(\v2\x16.alchemy.v1.ProvenanceR\n" +
 	"provenance\x120\n" +
-	"\x06answer\x18\f \x01(\v2\x18.alchemy.v1.ReviewAnswerR\x06answer\"\x8a\x01\n" +
+	"\x06answer\x18\f \x01(\v2\x18.alchemy.v1.ReviewAnswerR\x06answer\x12\x18\n" +
+	"\apassage\x18\r \x01(\tR\apassage\"\x8a\x01\n" +
 	"\fReviewAnswer\x12*\n" +
 	"\x04verb\x18\x01 \x01(\x0e2\x16.alchemy.v1.ReviewVerbR\x04verb\x12\x0e\n" +
 	"\x02by\x18\x02 \x01(\tR\x02by\x12\x12\n" +
@@ -5363,7 +5550,7 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x1cDUPLICATE_SIGNAL_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bDUPLICATE_SIGNAL_NAME_AFFIX\x10\x01\x12*\n" +
 	"&DUPLICATE_SIGNAL_NAME_ACROSS_PRODUCERS\x10\x02\x12\x1a\n" +
-	"\x16DUPLICATE_SIGNAL_ALIAS\x10\x03*\xb0\x01\n" +
+	"\x16DUPLICATE_SIGNAL_ALIAS\x10\x03*\xcb\x01\n" +
 	"\n" +
 	"ReviewKind\x12\x1b\n" +
 	"\x17REVIEW_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -5371,7 +5558,8 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x15REVIEW_KIND_VIOLATION\x10\x02\x12\x15\n" +
 	"\x11REVIEW_KIND_GUESS\x10\x03\x12\x1e\n" +
 	"\x1aREVIEW_KIND_LOW_CONFIDENCE\x10\x04\x12\x19\n" +
-	"\x15REVIEW_KIND_DUPLICATE\x10\x05*\x87\x01\n" +
+	"\x15REVIEW_KIND_DUPLICATE\x10\x05\x12\x19\n" +
+	"\x15REVIEW_KIND_UNCHECKED\x10\x06*\x87\x01\n" +
 	"\n" +
 	"ReviewVerb\x12\x1b\n" +
 	"\x17REVIEW_VERB_UNSPECIFIED\x10\x00\x12\x16\n" +
@@ -5393,10 +5581,12 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x14PROPOSAL_KIND_ENTITY\x10\x01\x12\x1a\n" +
 	"\x16PROPOSAL_KIND_RELATION\x10\x02\x12\x1f\n" +
 	"\x1bPROPOSAL_KIND_RELATION_ENDS\x10\x03\x12\x1b\n" +
-	"\x17PROPOSAL_KIND_ATTRIBUTE\x10\x042\xfa\b\n" +
+	"\x17PROPOSAL_KIND_ATTRIBUTE\x10\x042\xd3\t\n" +
 	"\aAlchemy\x12O\n" +
 	"\tCreateJob\x12\x1c.alchemy.v1.CreateJobRequest\x1a\x0f.alchemy.v1.Job\"\x13\x82\xd3\xe4\x93\x02\r:\x01*\"\b/v1/jobs\x12O\n" +
-	"\x06GetJob\x12\x19.alchemy.v1.GetJobRequest\x1a\x0f.alchemy.v1.Job\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/jobs/{job_id}\x12_\n" +
+	"\x06GetJob\x12\x19.alchemy.v1.GetJobRequest\x1a\x0f.alchemy.v1.Job\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/jobs/{job_id}\x12W\n" +
+	"\bListJobs\x12\x1b.alchemy.v1.ListJobsRequest\x1a\x1c.alchemy.v1.ListJobsResponse\"\x10\x82\xd3\xe4\x93\x02\n" +
+	"\x12\b/v1/jobs\x12_\n" +
 	"\tGetResult\x12\x1c.alchemy.v1.GetResultRequest\x1a\x12.alchemy.v1.Result\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/jobs/{job_id}/result\x12o\n" +
 	"\fStreamResult\x12\x1c.alchemy.v1.GetResultRequest\x1a\x16.alchemy.v1.ResultPage\"'\x82\xd3\xe4\x93\x02!\x12\x1f/v1/jobs/{job_id}/result:stream0\x01\x12\\\n" +
 	"\tDeleteJob\x12\x1c.alchemy.v1.DeleteJobRequest\x1a\x16.google.protobuf.Empty\"\x19\x82\xd3\xe4\x93\x02\x13*\x11/v1/jobs/{job_id}\x12U\n" +
@@ -5421,7 +5611,7 @@ func file_alchemy_v1_alchemy_proto_rawDescGZIP() []byte {
 }
 
 var file_alchemy_v1_alchemy_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_alchemy_v1_alchemy_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
+var file_alchemy_v1_alchemy_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_alchemy_v1_alchemy_proto_goTypes = []any{
 	(JobState)(0),                  // 0: alchemy.v1.JobState
 	(SourceKind)(0),                // 1: alchemy.v1.SourceKind
@@ -5442,177 +5632,184 @@ var file_alchemy_v1_alchemy_proto_goTypes = []any{
 	(*CreateJobRequest)(nil),       // 16: alchemy.v1.CreateJobRequest
 	(*Job)(nil),                    // 17: alchemy.v1.Job
 	(*GetJobRequest)(nil),          // 18: alchemy.v1.GetJobRequest
-	(*DeleteJobRequest)(nil),       // 19: alchemy.v1.DeleteJobRequest
-	(*WatchJobRequest)(nil),        // 20: alchemy.v1.WatchJobRequest
-	(*GetResultRequest)(nil),       // 21: alchemy.v1.GetResultRequest
-	(*SourceChunk)(nil),            // 22: alchemy.v1.SourceChunk
-	(*Source)(nil),                 // 23: alchemy.v1.Source
-	(*Provenance)(nil),             // 24: alchemy.v1.Provenance
-	(*Entity)(nil),                 // 25: alchemy.v1.Entity
-	(*Relation)(nil),               // 26: alchemy.v1.Relation
-	(*Chunk)(nil),                  // 27: alchemy.v1.Chunk
-	(*Vector)(nil),                 // 28: alchemy.v1.Vector
-	(*Violation)(nil),              // 29: alchemy.v1.Violation
-	(*Guess)(nil),                  // 30: alchemy.v1.Guess
-	(*Claim)(nil),                  // 31: alchemy.v1.Claim
-	(*Conflict)(nil),               // 32: alchemy.v1.Conflict
-	(*Duplicate)(nil),              // 33: alchemy.v1.Duplicate
-	(*DuplicateSide)(nil),          // 34: alchemy.v1.DuplicateSide
-	(*Counts)(nil),                 // 35: alchemy.v1.Counts
-	(*ModelCall)(nil),              // 36: alchemy.v1.ModelCall
-	(*Unread)(nil),                 // 37: alchemy.v1.Unread
-	(*Result)(nil),                 // 38: alchemy.v1.Result
-	(*StandingRule)(nil),           // 39: alchemy.v1.StandingRule
-	(*RuleSet)(nil),                // 40: alchemy.v1.RuleSet
-	(*ResultPage)(nil),             // 41: alchemy.v1.ResultPage
-	(*JobEvent)(nil),               // 42: alchemy.v1.JobEvent
-	(*Ref)(nil),                    // 43: alchemy.v1.Ref
-	(*ReviewItem)(nil),             // 44: alchemy.v1.ReviewItem
-	(*ReviewAnswer)(nil),           // 45: alchemy.v1.ReviewAnswer
-	(*Edit)(nil),                   // 46: alchemy.v1.Edit
-	(*ListFindingsRequest)(nil),    // 47: alchemy.v1.ListFindingsRequest
-	(*Findings)(nil),               // 48: alchemy.v1.Findings
-	(*DecideRequest)(nil),          // 49: alchemy.v1.DecideRequest
-	(*DecideResponse)(nil),         // 50: alchemy.v1.DecideResponse
-	(*DecisionRejection)(nil),      // 51: alchemy.v1.DecisionRejection
-	(*AssertRequest)(nil),          // 52: alchemy.v1.AssertRequest
-	(*ExtendOntologyRequest)(nil),  // 53: alchemy.v1.ExtendOntologyRequest
-	(*ExtendOntologyResponse)(nil), // 54: alchemy.v1.ExtendOntologyResponse
-	(*Supersedes)(nil),             // 55: alchemy.v1.Supersedes
-	(*Supersession)(nil),           // 56: alchemy.v1.Supersession
-	(*Proposal)(nil),               // 57: alchemy.v1.Proposal
-	(*ReviewDecision)(nil),         // 58: alchemy.v1.ReviewDecision
-	nil,                            // 59: alchemy.v1.ModelEndpoint.OptionsEntry
-	(*timestamppb.Timestamp)(nil),  // 60: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),        // 61: google.protobuf.Struct
-	(*emptypb.Empty)(nil),          // 62: google.protobuf.Empty
+	(*ListJobsRequest)(nil),        // 19: alchemy.v1.ListJobsRequest
+	(*ListJobsResponse)(nil),       // 20: alchemy.v1.ListJobsResponse
+	(*JobSummary)(nil),             // 21: alchemy.v1.JobSummary
+	(*DeleteJobRequest)(nil),       // 22: alchemy.v1.DeleteJobRequest
+	(*WatchJobRequest)(nil),        // 23: alchemy.v1.WatchJobRequest
+	(*GetResultRequest)(nil),       // 24: alchemy.v1.GetResultRequest
+	(*SourceChunk)(nil),            // 25: alchemy.v1.SourceChunk
+	(*Source)(nil),                 // 26: alchemy.v1.Source
+	(*Provenance)(nil),             // 27: alchemy.v1.Provenance
+	(*Entity)(nil),                 // 28: alchemy.v1.Entity
+	(*Relation)(nil),               // 29: alchemy.v1.Relation
+	(*Chunk)(nil),                  // 30: alchemy.v1.Chunk
+	(*Vector)(nil),                 // 31: alchemy.v1.Vector
+	(*Violation)(nil),              // 32: alchemy.v1.Violation
+	(*Guess)(nil),                  // 33: alchemy.v1.Guess
+	(*Claim)(nil),                  // 34: alchemy.v1.Claim
+	(*Conflict)(nil),               // 35: alchemy.v1.Conflict
+	(*Duplicate)(nil),              // 36: alchemy.v1.Duplicate
+	(*DuplicateSide)(nil),          // 37: alchemy.v1.DuplicateSide
+	(*Counts)(nil),                 // 38: alchemy.v1.Counts
+	(*ModelCall)(nil),              // 39: alchemy.v1.ModelCall
+	(*Unread)(nil),                 // 40: alchemy.v1.Unread
+	(*Result)(nil),                 // 41: alchemy.v1.Result
+	(*StandingRule)(nil),           // 42: alchemy.v1.StandingRule
+	(*RuleSet)(nil),                // 43: alchemy.v1.RuleSet
+	(*ResultPage)(nil),             // 44: alchemy.v1.ResultPage
+	(*JobEvent)(nil),               // 45: alchemy.v1.JobEvent
+	(*Ref)(nil),                    // 46: alchemy.v1.Ref
+	(*ReviewItem)(nil),             // 47: alchemy.v1.ReviewItem
+	(*ReviewAnswer)(nil),           // 48: alchemy.v1.ReviewAnswer
+	(*Edit)(nil),                   // 49: alchemy.v1.Edit
+	(*ListFindingsRequest)(nil),    // 50: alchemy.v1.ListFindingsRequest
+	(*Findings)(nil),               // 51: alchemy.v1.Findings
+	(*DecideRequest)(nil),          // 52: alchemy.v1.DecideRequest
+	(*DecideResponse)(nil),         // 53: alchemy.v1.DecideResponse
+	(*DecisionRejection)(nil),      // 54: alchemy.v1.DecisionRejection
+	(*AssertRequest)(nil),          // 55: alchemy.v1.AssertRequest
+	(*ExtendOntologyRequest)(nil),  // 56: alchemy.v1.ExtendOntologyRequest
+	(*ExtendOntologyResponse)(nil), // 57: alchemy.v1.ExtendOntologyResponse
+	(*Supersedes)(nil),             // 58: alchemy.v1.Supersedes
+	(*Supersession)(nil),           // 59: alchemy.v1.Supersession
+	(*Proposal)(nil),               // 60: alchemy.v1.Proposal
+	(*ReviewDecision)(nil),         // 61: alchemy.v1.ReviewDecision
+	nil,                            // 62: alchemy.v1.ModelEndpoint.OptionsEntry
+	(*timestamppb.Timestamp)(nil),  // 63: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),        // 64: google.protobuf.Struct
+	(*emptypb.Empty)(nil),          // 65: google.protobuf.Empty
 }
 var file_alchemy_v1_alchemy_proto_depIdxs = []int32{
-	59,  // 0: alchemy.v1.ModelEndpoint.options:type_name -> alchemy.v1.ModelEndpoint.OptionsEntry
+	62,  // 0: alchemy.v1.ModelEndpoint.options:type_name -> alchemy.v1.ModelEndpoint.OptionsEntry
 	11,  // 1: alchemy.v1.Models.llm:type_name -> alchemy.v1.ModelEndpoint
 	11,  // 2: alchemy.v1.Models.embedder:type_name -> alchemy.v1.ModelEndpoint
 	11,  // 3: alchemy.v1.Models.ocr:type_name -> alchemy.v1.ModelEndpoint
 	15,  // 4: alchemy.v1.ReviewOptions.rules:type_name -> alchemy.v1.ReviewRule
 	6,   // 5: alchemy.v1.ReviewRule.kind:type_name -> alchemy.v1.ReviewKind
-	58,  // 6: alchemy.v1.ReviewRule.from:type_name -> alchemy.v1.ReviewDecision
+	61,  // 6: alchemy.v1.ReviewRule.from:type_name -> alchemy.v1.ReviewDecision
 	9,   // 7: alchemy.v1.ReviewRule.origin:type_name -> alchemy.v1.RuleOrigin
 	12,  // 8: alchemy.v1.CreateJobRequest.models:type_name -> alchemy.v1.Models
 	13,  // 9: alchemy.v1.CreateJobRequest.chunking:type_name -> alchemy.v1.Chunking
 	14,  // 10: alchemy.v1.CreateJobRequest.review:type_name -> alchemy.v1.ReviewOptions
 	0,   // 11: alchemy.v1.Job.state:type_name -> alchemy.v1.JobState
-	60,  // 12: alchemy.v1.Job.created_at:type_name -> google.protobuf.Timestamp
-	60,  // 13: alchemy.v1.Job.expires_at:type_name -> google.protobuf.Timestamp
-	1,   // 14: alchemy.v1.SourceChunk.kind:type_name -> alchemy.v1.SourceKind
-	1,   // 15: alchemy.v1.Source.kind:type_name -> alchemy.v1.SourceKind
-	2,   // 16: alchemy.v1.Provenance.producer:type_name -> alchemy.v1.Producer
-	61,  // 17: alchemy.v1.Entity.attributes:type_name -> google.protobuf.Struct
-	24,  // 18: alchemy.v1.Entity.provenance:type_name -> alchemy.v1.Provenance
-	61,  // 19: alchemy.v1.Relation.attributes:type_name -> google.protobuf.Struct
-	24,  // 20: alchemy.v1.Relation.provenance:type_name -> alchemy.v1.Provenance
-	3,   // 21: alchemy.v1.Violation.kind:type_name -> alchemy.v1.ViolationKind
-	24,  // 22: alchemy.v1.Violation.provenance:type_name -> alchemy.v1.Provenance
-	43,  // 23: alchemy.v1.Violation.about:type_name -> alchemy.v1.Ref
-	24,  // 24: alchemy.v1.Guess.provenance:type_name -> alchemy.v1.Provenance
-	24,  // 25: alchemy.v1.Claim.provenance:type_name -> alchemy.v1.Provenance
-	43,  // 26: alchemy.v1.Claim.about:type_name -> alchemy.v1.Ref
-	4,   // 27: alchemy.v1.Conflict.kind:type_name -> alchemy.v1.ConflictKind
-	31,  // 28: alchemy.v1.Conflict.left:type_name -> alchemy.v1.Claim
-	31,  // 29: alchemy.v1.Conflict.right:type_name -> alchemy.v1.Claim
-	5,   // 30: alchemy.v1.Duplicate.signal:type_name -> alchemy.v1.DuplicateSignal
-	34,  // 31: alchemy.v1.Duplicate.left:type_name -> alchemy.v1.DuplicateSide
-	34,  // 32: alchemy.v1.Duplicate.right:type_name -> alchemy.v1.DuplicateSide
-	24,  // 33: alchemy.v1.DuplicateSide.provenance:type_name -> alchemy.v1.Provenance
-	25,  // 34: alchemy.v1.Result.entities:type_name -> alchemy.v1.Entity
-	26,  // 35: alchemy.v1.Result.relations:type_name -> alchemy.v1.Relation
-	27,  // 36: alchemy.v1.Result.chunks:type_name -> alchemy.v1.Chunk
-	28,  // 37: alchemy.v1.Result.vectors:type_name -> alchemy.v1.Vector
-	32,  // 38: alchemy.v1.Result.conflicts:type_name -> alchemy.v1.Conflict
-	29,  // 39: alchemy.v1.Result.violations:type_name -> alchemy.v1.Violation
-	30,  // 40: alchemy.v1.Result.guesses:type_name -> alchemy.v1.Guess
-	35,  // 41: alchemy.v1.Result.counts:type_name -> alchemy.v1.Counts
-	36,  // 42: alchemy.v1.Result.model_calls:type_name -> alchemy.v1.ModelCall
-	37,  // 43: alchemy.v1.Result.unread:type_name -> alchemy.v1.Unread
-	15,  // 44: alchemy.v1.Result.rules:type_name -> alchemy.v1.ReviewRule
-	33,  // 45: alchemy.v1.Result.duplicates:type_name -> alchemy.v1.Duplicate
-	40,  // 46: alchemy.v1.Result.rule_sets:type_name -> alchemy.v1.RuleSet
-	56,  // 47: alchemy.v1.Result.supersessions:type_name -> alchemy.v1.Supersession
-	57,  // 48: alchemy.v1.Result.proposals:type_name -> alchemy.v1.Proposal
-	39,  // 49: alchemy.v1.RuleSet.rules:type_name -> alchemy.v1.StandingRule
-	25,  // 50: alchemy.v1.ResultPage.entities:type_name -> alchemy.v1.Entity
-	26,  // 51: alchemy.v1.ResultPage.relations:type_name -> alchemy.v1.Relation
-	27,  // 52: alchemy.v1.ResultPage.chunks:type_name -> alchemy.v1.Chunk
-	28,  // 53: alchemy.v1.ResultPage.vectors:type_name -> alchemy.v1.Vector
-	32,  // 54: alchemy.v1.ResultPage.conflicts:type_name -> alchemy.v1.Conflict
-	29,  // 55: alchemy.v1.ResultPage.violations:type_name -> alchemy.v1.Violation
-	30,  // 56: alchemy.v1.ResultPage.guesses:type_name -> alchemy.v1.Guess
-	33,  // 57: alchemy.v1.ResultPage.duplicates:type_name -> alchemy.v1.Duplicate
-	35,  // 58: alchemy.v1.ResultPage.counts:type_name -> alchemy.v1.Counts
-	36,  // 59: alchemy.v1.ResultPage.model_calls:type_name -> alchemy.v1.ModelCall
-	37,  // 60: alchemy.v1.ResultPage.unread:type_name -> alchemy.v1.Unread
-	15,  // 61: alchemy.v1.ResultPage.rules:type_name -> alchemy.v1.ReviewRule
-	40,  // 62: alchemy.v1.ResultPage.rule_sets:type_name -> alchemy.v1.RuleSet
-	56,  // 63: alchemy.v1.ResultPage.supersessions:type_name -> alchemy.v1.Supersession
-	57,  // 64: alchemy.v1.ResultPage.proposals:type_name -> alchemy.v1.Proposal
-	60,  // 65: alchemy.v1.JobEvent.at:type_name -> google.protobuf.Timestamp
-	0,   // 66: alchemy.v1.JobEvent.state:type_name -> alchemy.v1.JobState
-	35,  // 67: alchemy.v1.JobEvent.counts:type_name -> alchemy.v1.Counts
-	32,  // 68: alchemy.v1.JobEvent.conflict:type_name -> alchemy.v1.Conflict
-	36,  // 69: alchemy.v1.JobEvent.model_calls_by_stage:type_name -> alchemy.v1.ModelCall
-	8,   // 70: alchemy.v1.Ref.kind:type_name -> alchemy.v1.RefKind
-	24,  // 71: alchemy.v1.Ref.provenance:type_name -> alchemy.v1.Provenance
-	6,   // 72: alchemy.v1.ReviewItem.kind:type_name -> alchemy.v1.ReviewKind
-	43,  // 73: alchemy.v1.ReviewItem.targets:type_name -> alchemy.v1.Ref
-	15,  // 74: alchemy.v1.ReviewItem.suppressed_by:type_name -> alchemy.v1.ReviewRule
-	24,  // 75: alchemy.v1.ReviewItem.provenance:type_name -> alchemy.v1.Provenance
-	45,  // 76: alchemy.v1.ReviewItem.answer:type_name -> alchemy.v1.ReviewAnswer
-	7,   // 77: alchemy.v1.ReviewAnswer.verb:type_name -> alchemy.v1.ReviewVerb
-	60,  // 78: alchemy.v1.ReviewAnswer.at:type_name -> google.protobuf.Timestamp
-	0,   // 79: alchemy.v1.Findings.state:type_name -> alchemy.v1.JobState
-	44,  // 80: alchemy.v1.Findings.items:type_name -> alchemy.v1.ReviewItem
-	58,  // 81: alchemy.v1.DecideRequest.decisions:type_name -> alchemy.v1.ReviewDecision
-	0,   // 82: alchemy.v1.DecideResponse.state:type_name -> alchemy.v1.JobState
-	51,  // 83: alchemy.v1.DecideResponse.rejected:type_name -> alchemy.v1.DecisionRejection
-	25,  // 84: alchemy.v1.AssertRequest.entities:type_name -> alchemy.v1.Entity
-	26,  // 85: alchemy.v1.AssertRequest.relations:type_name -> alchemy.v1.Relation
-	55,  // 86: alchemy.v1.AssertRequest.supersedes:type_name -> alchemy.v1.Supersedes
-	57,  // 87: alchemy.v1.ExtendOntologyRequest.accept:type_name -> alchemy.v1.Proposal
-	43,  // 88: alchemy.v1.Supersession.by:type_name -> alchemy.v1.Ref
-	24,  // 89: alchemy.v1.Supersession.provenance:type_name -> alchemy.v1.Provenance
-	10,  // 90: alchemy.v1.Proposal.kind:type_name -> alchemy.v1.ProposalKind
-	2,   // 91: alchemy.v1.Proposal.producers:type_name -> alchemy.v1.Producer
-	43,  // 92: alchemy.v1.Proposal.example:type_name -> alchemy.v1.Ref
-	7,   // 93: alchemy.v1.ReviewDecision.verb:type_name -> alchemy.v1.ReviewVerb
-	46,  // 94: alchemy.v1.ReviewDecision.edit:type_name -> alchemy.v1.Edit
-	60,  // 95: alchemy.v1.ReviewDecision.at:type_name -> google.protobuf.Timestamp
-	16,  // 96: alchemy.v1.Alchemy.CreateJob:input_type -> alchemy.v1.CreateJobRequest
-	18,  // 97: alchemy.v1.Alchemy.GetJob:input_type -> alchemy.v1.GetJobRequest
-	21,  // 98: alchemy.v1.Alchemy.GetResult:input_type -> alchemy.v1.GetResultRequest
-	21,  // 99: alchemy.v1.Alchemy.StreamResult:input_type -> alchemy.v1.GetResultRequest
-	19,  // 100: alchemy.v1.Alchemy.DeleteJob:input_type -> alchemy.v1.DeleteJobRequest
-	22,  // 101: alchemy.v1.Alchemy.UploadSource:input_type -> alchemy.v1.SourceChunk
-	20,  // 102: alchemy.v1.Alchemy.WatchJob:input_type -> alchemy.v1.WatchJobRequest
-	58,  // 103: alchemy.v1.Alchemy.Review:input_type -> alchemy.v1.ReviewDecision
-	47,  // 104: alchemy.v1.Alchemy.ListFindings:input_type -> alchemy.v1.ListFindingsRequest
-	49,  // 105: alchemy.v1.Alchemy.Decide:input_type -> alchemy.v1.DecideRequest
-	53,  // 106: alchemy.v1.Alchemy.ExtendOntology:input_type -> alchemy.v1.ExtendOntologyRequest
-	52,  // 107: alchemy.v1.Alchemy.Assert:input_type -> alchemy.v1.AssertRequest
-	17,  // 108: alchemy.v1.Alchemy.CreateJob:output_type -> alchemy.v1.Job
-	17,  // 109: alchemy.v1.Alchemy.GetJob:output_type -> alchemy.v1.Job
-	38,  // 110: alchemy.v1.Alchemy.GetResult:output_type -> alchemy.v1.Result
-	41,  // 111: alchemy.v1.Alchemy.StreamResult:output_type -> alchemy.v1.ResultPage
-	62,  // 112: alchemy.v1.Alchemy.DeleteJob:output_type -> google.protobuf.Empty
-	23,  // 113: alchemy.v1.Alchemy.UploadSource:output_type -> alchemy.v1.Source
-	42,  // 114: alchemy.v1.Alchemy.WatchJob:output_type -> alchemy.v1.JobEvent
-	44,  // 115: alchemy.v1.Alchemy.Review:output_type -> alchemy.v1.ReviewItem
-	48,  // 116: alchemy.v1.Alchemy.ListFindings:output_type -> alchemy.v1.Findings
-	50,  // 117: alchemy.v1.Alchemy.Decide:output_type -> alchemy.v1.DecideResponse
-	54,  // 118: alchemy.v1.Alchemy.ExtendOntology:output_type -> alchemy.v1.ExtendOntologyResponse
-	38,  // 119: alchemy.v1.Alchemy.Assert:output_type -> alchemy.v1.Result
-	108, // [108:120] is the sub-list for method output_type
-	96,  // [96:108] is the sub-list for method input_type
-	96,  // [96:96] is the sub-list for extension type_name
-	96,  // [96:96] is the sub-list for extension extendee
-	0,   // [0:96] is the sub-list for field type_name
+	63,  // 12: alchemy.v1.Job.created_at:type_name -> google.protobuf.Timestamp
+	63,  // 13: alchemy.v1.Job.expires_at:type_name -> google.protobuf.Timestamp
+	21,  // 14: alchemy.v1.ListJobsResponse.jobs:type_name -> alchemy.v1.JobSummary
+	17,  // 15: alchemy.v1.JobSummary.job:type_name -> alchemy.v1.Job
+	1,   // 16: alchemy.v1.SourceChunk.kind:type_name -> alchemy.v1.SourceKind
+	1,   // 17: alchemy.v1.Source.kind:type_name -> alchemy.v1.SourceKind
+	2,   // 18: alchemy.v1.Provenance.producer:type_name -> alchemy.v1.Producer
+	64,  // 19: alchemy.v1.Entity.attributes:type_name -> google.protobuf.Struct
+	27,  // 20: alchemy.v1.Entity.provenance:type_name -> alchemy.v1.Provenance
+	64,  // 21: alchemy.v1.Relation.attributes:type_name -> google.protobuf.Struct
+	27,  // 22: alchemy.v1.Relation.provenance:type_name -> alchemy.v1.Provenance
+	3,   // 23: alchemy.v1.Violation.kind:type_name -> alchemy.v1.ViolationKind
+	27,  // 24: alchemy.v1.Violation.provenance:type_name -> alchemy.v1.Provenance
+	46,  // 25: alchemy.v1.Violation.about:type_name -> alchemy.v1.Ref
+	27,  // 26: alchemy.v1.Guess.provenance:type_name -> alchemy.v1.Provenance
+	27,  // 27: alchemy.v1.Claim.provenance:type_name -> alchemy.v1.Provenance
+	46,  // 28: alchemy.v1.Claim.about:type_name -> alchemy.v1.Ref
+	4,   // 29: alchemy.v1.Conflict.kind:type_name -> alchemy.v1.ConflictKind
+	34,  // 30: alchemy.v1.Conflict.left:type_name -> alchemy.v1.Claim
+	34,  // 31: alchemy.v1.Conflict.right:type_name -> alchemy.v1.Claim
+	5,   // 32: alchemy.v1.Duplicate.signal:type_name -> alchemy.v1.DuplicateSignal
+	37,  // 33: alchemy.v1.Duplicate.left:type_name -> alchemy.v1.DuplicateSide
+	37,  // 34: alchemy.v1.Duplicate.right:type_name -> alchemy.v1.DuplicateSide
+	27,  // 35: alchemy.v1.DuplicateSide.provenance:type_name -> alchemy.v1.Provenance
+	28,  // 36: alchemy.v1.Result.entities:type_name -> alchemy.v1.Entity
+	29,  // 37: alchemy.v1.Result.relations:type_name -> alchemy.v1.Relation
+	30,  // 38: alchemy.v1.Result.chunks:type_name -> alchemy.v1.Chunk
+	31,  // 39: alchemy.v1.Result.vectors:type_name -> alchemy.v1.Vector
+	35,  // 40: alchemy.v1.Result.conflicts:type_name -> alchemy.v1.Conflict
+	32,  // 41: alchemy.v1.Result.violations:type_name -> alchemy.v1.Violation
+	33,  // 42: alchemy.v1.Result.guesses:type_name -> alchemy.v1.Guess
+	38,  // 43: alchemy.v1.Result.counts:type_name -> alchemy.v1.Counts
+	39,  // 44: alchemy.v1.Result.model_calls:type_name -> alchemy.v1.ModelCall
+	40,  // 45: alchemy.v1.Result.unread:type_name -> alchemy.v1.Unread
+	15,  // 46: alchemy.v1.Result.rules:type_name -> alchemy.v1.ReviewRule
+	36,  // 47: alchemy.v1.Result.duplicates:type_name -> alchemy.v1.Duplicate
+	43,  // 48: alchemy.v1.Result.rule_sets:type_name -> alchemy.v1.RuleSet
+	59,  // 49: alchemy.v1.Result.supersessions:type_name -> alchemy.v1.Supersession
+	60,  // 50: alchemy.v1.Result.proposals:type_name -> alchemy.v1.Proposal
+	42,  // 51: alchemy.v1.RuleSet.rules:type_name -> alchemy.v1.StandingRule
+	28,  // 52: alchemy.v1.ResultPage.entities:type_name -> alchemy.v1.Entity
+	29,  // 53: alchemy.v1.ResultPage.relations:type_name -> alchemy.v1.Relation
+	30,  // 54: alchemy.v1.ResultPage.chunks:type_name -> alchemy.v1.Chunk
+	31,  // 55: alchemy.v1.ResultPage.vectors:type_name -> alchemy.v1.Vector
+	35,  // 56: alchemy.v1.ResultPage.conflicts:type_name -> alchemy.v1.Conflict
+	32,  // 57: alchemy.v1.ResultPage.violations:type_name -> alchemy.v1.Violation
+	33,  // 58: alchemy.v1.ResultPage.guesses:type_name -> alchemy.v1.Guess
+	36,  // 59: alchemy.v1.ResultPage.duplicates:type_name -> alchemy.v1.Duplicate
+	38,  // 60: alchemy.v1.ResultPage.counts:type_name -> alchemy.v1.Counts
+	39,  // 61: alchemy.v1.ResultPage.model_calls:type_name -> alchemy.v1.ModelCall
+	40,  // 62: alchemy.v1.ResultPage.unread:type_name -> alchemy.v1.Unread
+	15,  // 63: alchemy.v1.ResultPage.rules:type_name -> alchemy.v1.ReviewRule
+	43,  // 64: alchemy.v1.ResultPage.rule_sets:type_name -> alchemy.v1.RuleSet
+	59,  // 65: alchemy.v1.ResultPage.supersessions:type_name -> alchemy.v1.Supersession
+	60,  // 66: alchemy.v1.ResultPage.proposals:type_name -> alchemy.v1.Proposal
+	63,  // 67: alchemy.v1.JobEvent.at:type_name -> google.protobuf.Timestamp
+	0,   // 68: alchemy.v1.JobEvent.state:type_name -> alchemy.v1.JobState
+	38,  // 69: alchemy.v1.JobEvent.counts:type_name -> alchemy.v1.Counts
+	35,  // 70: alchemy.v1.JobEvent.conflict:type_name -> alchemy.v1.Conflict
+	39,  // 71: alchemy.v1.JobEvent.model_calls_by_stage:type_name -> alchemy.v1.ModelCall
+	8,   // 72: alchemy.v1.Ref.kind:type_name -> alchemy.v1.RefKind
+	27,  // 73: alchemy.v1.Ref.provenance:type_name -> alchemy.v1.Provenance
+	6,   // 74: alchemy.v1.ReviewItem.kind:type_name -> alchemy.v1.ReviewKind
+	46,  // 75: alchemy.v1.ReviewItem.targets:type_name -> alchemy.v1.Ref
+	15,  // 76: alchemy.v1.ReviewItem.suppressed_by:type_name -> alchemy.v1.ReviewRule
+	27,  // 77: alchemy.v1.ReviewItem.provenance:type_name -> alchemy.v1.Provenance
+	48,  // 78: alchemy.v1.ReviewItem.answer:type_name -> alchemy.v1.ReviewAnswer
+	7,   // 79: alchemy.v1.ReviewAnswer.verb:type_name -> alchemy.v1.ReviewVerb
+	63,  // 80: alchemy.v1.ReviewAnswer.at:type_name -> google.protobuf.Timestamp
+	0,   // 81: alchemy.v1.Findings.state:type_name -> alchemy.v1.JobState
+	47,  // 82: alchemy.v1.Findings.items:type_name -> alchemy.v1.ReviewItem
+	61,  // 83: alchemy.v1.DecideRequest.decisions:type_name -> alchemy.v1.ReviewDecision
+	0,   // 84: alchemy.v1.DecideResponse.state:type_name -> alchemy.v1.JobState
+	54,  // 85: alchemy.v1.DecideResponse.rejected:type_name -> alchemy.v1.DecisionRejection
+	28,  // 86: alchemy.v1.AssertRequest.entities:type_name -> alchemy.v1.Entity
+	29,  // 87: alchemy.v1.AssertRequest.relations:type_name -> alchemy.v1.Relation
+	58,  // 88: alchemy.v1.AssertRequest.supersedes:type_name -> alchemy.v1.Supersedes
+	60,  // 89: alchemy.v1.ExtendOntologyRequest.accept:type_name -> alchemy.v1.Proposal
+	46,  // 90: alchemy.v1.Supersession.by:type_name -> alchemy.v1.Ref
+	27,  // 91: alchemy.v1.Supersession.provenance:type_name -> alchemy.v1.Provenance
+	10,  // 92: alchemy.v1.Proposal.kind:type_name -> alchemy.v1.ProposalKind
+	2,   // 93: alchemy.v1.Proposal.producers:type_name -> alchemy.v1.Producer
+	46,  // 94: alchemy.v1.Proposal.example:type_name -> alchemy.v1.Ref
+	7,   // 95: alchemy.v1.ReviewDecision.verb:type_name -> alchemy.v1.ReviewVerb
+	49,  // 96: alchemy.v1.ReviewDecision.edit:type_name -> alchemy.v1.Edit
+	63,  // 97: alchemy.v1.ReviewDecision.at:type_name -> google.protobuf.Timestamp
+	16,  // 98: alchemy.v1.Alchemy.CreateJob:input_type -> alchemy.v1.CreateJobRequest
+	18,  // 99: alchemy.v1.Alchemy.GetJob:input_type -> alchemy.v1.GetJobRequest
+	19,  // 100: alchemy.v1.Alchemy.ListJobs:input_type -> alchemy.v1.ListJobsRequest
+	24,  // 101: alchemy.v1.Alchemy.GetResult:input_type -> alchemy.v1.GetResultRequest
+	24,  // 102: alchemy.v1.Alchemy.StreamResult:input_type -> alchemy.v1.GetResultRequest
+	22,  // 103: alchemy.v1.Alchemy.DeleteJob:input_type -> alchemy.v1.DeleteJobRequest
+	25,  // 104: alchemy.v1.Alchemy.UploadSource:input_type -> alchemy.v1.SourceChunk
+	23,  // 105: alchemy.v1.Alchemy.WatchJob:input_type -> alchemy.v1.WatchJobRequest
+	61,  // 106: alchemy.v1.Alchemy.Review:input_type -> alchemy.v1.ReviewDecision
+	50,  // 107: alchemy.v1.Alchemy.ListFindings:input_type -> alchemy.v1.ListFindingsRequest
+	52,  // 108: alchemy.v1.Alchemy.Decide:input_type -> alchemy.v1.DecideRequest
+	56,  // 109: alchemy.v1.Alchemy.ExtendOntology:input_type -> alchemy.v1.ExtendOntologyRequest
+	55,  // 110: alchemy.v1.Alchemy.Assert:input_type -> alchemy.v1.AssertRequest
+	17,  // 111: alchemy.v1.Alchemy.CreateJob:output_type -> alchemy.v1.Job
+	17,  // 112: alchemy.v1.Alchemy.GetJob:output_type -> alchemy.v1.Job
+	20,  // 113: alchemy.v1.Alchemy.ListJobs:output_type -> alchemy.v1.ListJobsResponse
+	41,  // 114: alchemy.v1.Alchemy.GetResult:output_type -> alchemy.v1.Result
+	44,  // 115: alchemy.v1.Alchemy.StreamResult:output_type -> alchemy.v1.ResultPage
+	65,  // 116: alchemy.v1.Alchemy.DeleteJob:output_type -> google.protobuf.Empty
+	26,  // 117: alchemy.v1.Alchemy.UploadSource:output_type -> alchemy.v1.Source
+	45,  // 118: alchemy.v1.Alchemy.WatchJob:output_type -> alchemy.v1.JobEvent
+	47,  // 119: alchemy.v1.Alchemy.Review:output_type -> alchemy.v1.ReviewItem
+	51,  // 120: alchemy.v1.Alchemy.ListFindings:output_type -> alchemy.v1.Findings
+	53,  // 121: alchemy.v1.Alchemy.Decide:output_type -> alchemy.v1.DecideResponse
+	57,  // 122: alchemy.v1.Alchemy.ExtendOntology:output_type -> alchemy.v1.ExtendOntologyResponse
+	41,  // 123: alchemy.v1.Alchemy.Assert:output_type -> alchemy.v1.Result
+	111, // [111:124] is the sub-list for method output_type
+	98,  // [98:111] is the sub-list for method input_type
+	98,  // [98:98] is the sub-list for extension type_name
+	98,  // [98:98] is the sub-list for extension extendee
+	0,   // [0:98] is the sub-list for field type_name
 }
 
 func init() { file_alchemy_v1_alchemy_proto_init() }
@@ -5626,7 +5823,7 @@ func file_alchemy_v1_alchemy_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alchemy_v1_alchemy_proto_rawDesc), len(file_alchemy_v1_alchemy_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   49,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

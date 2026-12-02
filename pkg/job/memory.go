@@ -237,6 +237,21 @@ func (m *Mem) Get(ctx context.Context, id string) (alchemy.Job, error) {
 	return r.job, nil
 }
 
+func (m *Mem) List(ctx context.Context) ([]alchemy.Job, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]alchemy.Job, 0, len(m.order))
+	for i := len(m.order) - 1; i >= 0; i-- {
+		if r, ok := m.jobs[m.order[i]]; ok {
+			out = append(out, r.job)
+		}
+	}
+	return out, nil
+}
+
 func (m *Mem) Delete(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err

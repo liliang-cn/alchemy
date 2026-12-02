@@ -54,6 +54,9 @@ func TestEveryViewRouteRefusesAnUnauthenticatedRequest(t *testing.T) {
 	}
 
 	for _, v := range gateway.Views() {
+		if strings.Contains(v.Path, "assets/") {
+			continue // static script and stylesheet; see TestTheViewsAssetsNeedNoSession
+		}
 		path := strings.ReplaceAll(v.Path, "{job_id}", id)
 		path = strings.TrimSuffix(path, "{$}")
 		for _, cred := range credentials {
@@ -87,6 +90,7 @@ func TestEveryViewRouteAcceptsAValidToken(t *testing.T) {
 
 	for _, v := range gateway.Views() {
 		path := strings.ReplaceAll(v.Path, "{job_id}", id)
+		path = strings.ReplaceAll(path, "{file}", asset(t))
 		path = strings.TrimSuffix(path, "{$}")
 		t.Run(v.Method+path, func(t *testing.T) {
 			resp := f.do(t, v.Method, path, testToken, nil)
@@ -189,5 +193,25 @@ func TestNoViewRoutePutsACredentialInAURL(t *testing.T) {
 	}
 	if resp.Request != nil && strings.Contains(resp.Request.URL.RawQuery, testToken) {
 		t.Error("the token is in the query string")
+	}
+}
+
+// The script and stylesheet are served without a session, because the
+// sign-in screen is drawn by that same script. They are the build output and
+// nothing else: no job, no result, no token. Everything that holds data is
+// still behind the table above.
+func TestTheViewsAssetsNeedNoSession(t *testing.T) {
+	f := serve(t, harness{})
+	name := asset(t)
+	resp := f.do(t, http.MethodGet, gateway.ViewPrefix+"assets/"+name, "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET assets/%s with no session: status = %d, want 200", name, resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); !strings.Contains(got, "immutable") {
+		t.Errorf("Cache-Control = %q; a content-hashed asset may be cached for good", got)
+	}
+	resp = f.do(t, http.MethodGet, gateway.ViewPrefix+"assets/../index.html", "", nil)
+	if resp.StatusCode == http.StatusOK {
+		t.Error("assets/../index.html answered 200; the asset route must serve assets/ and nothing above it")
 	}
 }

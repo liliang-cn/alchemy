@@ -1,53 +1,24 @@
 package gateway
 
 import (
-	_ "embed"
+	"io/fs"
 	"net/http"
 
 	alchemyv1 "github.com/liliang-cn/alchemy/proto/alchemy/v1"
+	"github.com/liliang-cn/alchemy/web"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// The two documents the view serves.
-//
-// They are files rather than Go string literals so that neither is edited
-// through a compiler's eyes — a stylesheet inside a backtick string is a
-// stylesheet nobody reformats — and so that no Go file in this package carries
-// a page's worth of markup.
-//
-// Neither loads anything from anywhere. There is no script tag with a src, no
-// stylesheet link, no font, no image: the whole viewer, including the force
-// layout, the perspective projection and the renderer, is in the document. The
-// reason is the deployment, not purity. This runs on a private VM, and a page
-// that fetches a graph library from a CDN is a page that renders a blank
-// rectangle on a machine with no route to the internet — silently, because a
-// script that fails to load fires no error a person sees. Vendoring the
-// library instead would have traded that for a megabyte of somebody else's
-// minified code in this repository; writing the renderer costs a few hundred
-// lines of JavaScript that can be read.
-//
-//go:embed view.html
-var viewHTML []byte
-
-//go:embed signin.html
-var signInHTML []byte
-
-func signInPage() []byte { return signInHTML }
-
-// landing is the page with no job named yet.
-//
-// It serves the same document as page(), which then asks which job to open.
-// There is no list of jobs to offer, and that is §4 rather than an omission:
-// the service holds work in progress, not a catalogue, and inventing a
-// ListJobs here would be the gateway becoming a second source of truth about
-// what the service knows.
+// landing is the page with no job named yet: the jobs this service holds and
+// a form that starts one. A person who did not start a job has no ID to type,
+// and a page that asked them for one showed them nothing.
 func (v *viewer) landing(w http.ResponseWriter, r *http.Request) {
 	if _, ok := v.authorize(r); !ok {
 		v.refuse(w, r)
 		return
 	}
-	writePage(w, viewHTML)
+	writePage(w, web.Index())
 }
 
 // page serves the viewer for one job.
@@ -67,7 +38,7 @@ func (v *viewer) page(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, status.Convert(err).Message(), viewStatus(err))
 		return
 	}
-	writePage(w, viewHTML)
+	writePage(w, web.Index())
 }
 
 // writePage sends a document with the headers that make it behave.
@@ -117,4 +88,14 @@ func viewStatus(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+// assets serves the view's script and stylesheet. They hold no data, so they
+// need no session: the sign-in screen is drawn by the same script. Their names
+// carry a content hash, so a browser may keep them for good.
+func (v *viewer) assets(w http.ResponseWriter, r *http.Request) {
+	sub, _ := fs.Sub(web.Dist(), "assets")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.StripPrefix(ViewPrefix+"assets/", http.FileServerFS(sub)).ServeHTTP(w, r)
 }

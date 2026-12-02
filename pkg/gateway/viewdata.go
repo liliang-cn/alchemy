@@ -168,6 +168,7 @@ func (v *viewer) drawable(ctx context.Context, id string) (*viewGraph, error) {
 	out := &viewGraph{Result: nil}
 	res := &alchemyv1.Result{}
 	full := false
+	var chunks []*alchemyv1.Chunk
 
 	for {
 		page, err := stream.Recv()
@@ -194,6 +195,7 @@ func (v *viewer) drawable(ctx context.Context, id string) (*viewGraph, error) {
 		res.Violations, _ = take(res.Violations, page.GetViolations(), ViewMaxFindings, &out.Truncated)
 		res.Duplicates, _ = take(res.Duplicates, page.GetDuplicates(), ViewMaxFindings, &out.Truncated)
 		res.Guesses, _ = take(res.Guesses, page.GetGuesses(), ViewMaxFindings, &out.Truncated)
+		chunks = append(chunks, page.GetChunks()...)
 		if page.GetLast() {
 			break
 		}
@@ -207,6 +209,7 @@ func (v *viewer) drawable(ctx context.Context, id string) (*viewGraph, error) {
 	}
 
 	res.Relations = connected(res.Entities, res.Relations)
+	res.Chunks = citedChunks(chunks, res)
 	out.Shown = shownOf(res)
 	out.Result = marshalProto(res)
 	return out, nil
@@ -340,4 +343,28 @@ func marshalProto(m any) json.RawMessage {
 		return json.RawMessage("null")
 	}
 	return raw
+}
+
+// citedChunks keeps the chunks a drawn record was read from, and no others.
+//
+// The detail panel shows a record beside the passage it came from, which is
+// how a person checks an extraction rather than trusting it. Sending every
+// chunk would make the page's size the corpus's size; sending the cited ones
+// keeps it bounded by the node and edge budgets above.
+func citedChunks(chunks []*alchemyv1.Chunk, res *alchemyv1.Result) []*alchemyv1.Chunk {
+	cited := map[int32]bool{}
+	for _, e := range res.GetEntities() {
+		cited[e.GetProvenance().GetChunk()] = true
+	}
+	for _, r := range res.GetRelations() {
+		cited[r.GetProvenance().GetChunk()] = true
+	}
+	var out []*alchemyv1.Chunk
+	for _, c := range chunks {
+		if cited[c.GetIndex()] {
+			out = append(out, c)
+			delete(cited, c.GetIndex())
+		}
+	}
+	return out
 }

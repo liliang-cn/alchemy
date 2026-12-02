@@ -2,13 +2,67 @@ package gateway_test
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/liliang-cn/alchemy/pkg/gateway"
+	"github.com/liliang-cn/alchemy/web"
 )
+
+// viewerPage is what a browser gets for one job: the served document and the
+// embedded script that draws it. The page's words live in the script, so the
+// assertions on what the page can say are made against both.
+func viewerPage(t *testing.T, f *fixture) string {
+	t.Helper()
+	return pageBody(t, f, gateway.ViewPrefix+"jobs/"+f.aDDLJob(t)) + bundle(t)
+}
+
+// bundle is every file of the embedded view, concatenated.
+func bundle(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	err := fs.WalkDir(web.Dist(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := fs.ReadFile(web.Dist(), path)
+		b.Write(raw)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("read the embedded view: %v", err)
+	}
+	return b.String()
+}
+
+// stylesheets is every embedded .css file.
+func stylesheets(t *testing.T) []string {
+	t.Helper()
+	paths, err := fs.Glob(web.Dist(), "assets/*.css")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("the embedded view has no stylesheet: %v", err)
+	}
+	var out []string
+	for _, p := range paths {
+		raw, _ := fs.ReadFile(web.Dist(), p)
+		out = append(out, string(raw))
+	}
+	return out
+}
+
+// asset is the path of one embedded file under assets/, for the routes that
+// name one.
+func asset(t *testing.T) string {
+	t.Helper()
+	entries, err := fs.ReadDir(web.Dist(), "assets")
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("the embedded view has no assets: %v", err)
+	}
+	return entries[0].Name()
+}
 
 func pageBody(t *testing.T, f *fixture, path string) string {
 	t.Helper()
@@ -39,6 +93,7 @@ func TestThePageFetchesNothingFromTheNetwork(t *testing.T) {
 	for _, page := range []string{
 		pageBody(t, f, gateway.ViewPrefix),
 		pageBody(t, f, gateway.ViewPrefix+"jobs/"+id),
+		bundle(t),
 	} {
 		if m := external.FindString(page); m != "" {
 			t.Errorf("the page references an external resource (%q); on a VM with no internet it renders nothing and says nothing", m)
@@ -71,8 +126,12 @@ func TestTheUnauthenticatedPageOffersAWayIn(t *testing.T) {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
 	raw, _ := io.ReadAll(resp.Body)
-	page := string(raw)
-	if !strings.Contains(page, `type="password"`) {
+	if strings.Contains(string(raw), testToken) {
+		t.Fatal("the 401 body contains the token")
+	}
+	// The 401 body is the view itself, and its script draws the sign-in form.
+	page := string(raw) + bundle(t)
+	if !strings.Contains(page, "`password`") && !strings.Contains(page, `"password"`) {
 		t.Error("no password field; a person navigating here has no way to present a token")
 	}
 	if !strings.Contains(page, gateway.ViewPrefix+"session") {
@@ -94,7 +153,7 @@ func TestTheUnauthenticatedPageOffersAWayIn(t *testing.T) {
 // catch it.
 func TestThePageCanSayEverySectionFiveNumber(t *testing.T) {
 	f := serve(t, harness{})
-	page := pageBody(t, f, gateway.ViewPrefix)
+	page := viewerPage(t, f)
 	for _, name := range []string{
 		"entities", "relations", "deterministic", "inferred",
 		"violations", "conflicts", "duplicates", "chunks_empty", "guesses",
@@ -111,8 +170,17 @@ func TestThePageCanSayEverySectionFiveNumber(t *testing.T) {
 	if !strings.Contains(page, "<noscript") {
 		t.Error("no <noscript>; a browser with scripting off must be told why the page is empty rather than shown an empty page")
 	}
-	if !strings.Contains(page, "prefers-color-scheme") {
-		t.Error("the page has no dark-mode rule; it must work in both")
+	// Light is the default and dark is opt-in, never the operating system's
+	// choice: the rule must exist and must be keyed on data-theme.
+	if !strings.Contains(page, `[data-theme=dark]`) && !strings.Contains(page, `[data-theme="dark"]`) {
+		t.Error("the page has no opt-in dark-mode rule")
+	}
+	// Checked on the stylesheet: the toast library carries a "system" theme
+	// in its script, and the page pins it to light.
+	for _, css := range stylesheets(t) {
+		if strings.Contains(css, "prefers-color-scheme") {
+			t.Error("the stylesheet follows the operating system into dark mode; light is the default")
+		}
 	}
 }
 
@@ -131,7 +199,7 @@ func TestThePageCanSayEverySectionFiveNumber(t *testing.T) {
 // button is gone.
 func TestThePageCanSendEveryVerbThatNamesAQueueItem(t *testing.T) {
 	f := serve(t, harness{})
-	page := pageBody(t, f, gateway.ViewPrefix)
+	page := viewerPage(t, f)
 	for _, verb := range []string{"REVIEW_VERB_ACCEPT", "REVIEW_VERB_EDIT", "REVIEW_VERB_REJECT"} {
 		if !strings.Contains(page, verb) {
 			t.Errorf("the page never sends %s; it is a verb the queue takes and a reviewer who needs it has to leave the browser", verb)
@@ -143,48 +211,30 @@ func TestThePageCanSendEveryVerbThatNamesAQueueItem(t *testing.T) {
 //
 // WatchJob carries counts and conflicts and nothing else, which is viewdata.go's
 // own decision and a sound one. The consequence is that a job held with
-// duplicates rather than conflicts drew an empty canvas and a findings list
-// reading "(none)", while the banner told the reviewer to click the side they
-// believe. ListFindings answers over HTTP for exactly this state, the page
-// already fetches it, and this asserts it is used for drawing and for listing
-// rather than only for resolving an item id.
+// duplicates or unchecked records rather than conflicts has no graph to draw,
+// so the page draws the records the queue names: it must fetch the findings
+// route and read each item's targets.
 func TestAHeldJobDrawsTheQueueItCanStillBeAskedAbout(t *testing.T) {
 	f := serve(t, harness{})
-	page := pageBody(t, f, gateway.ViewPrefix)
-	for _, needed := range []string{"buildHeldPairs", "FINDINGS"} {
+	page := viewerPage(t, f)
+	for _, needed := range []string{"/findings", "REF_KIND_RELATION", "REF_KIND_ENTITY", "targets"} {
 		if !strings.Contains(page, needed) {
-			t.Errorf("the page has no %s; a job held by anything but a conflict has nothing to draw and nothing to list", needed)
+			t.Errorf("the page never mentions %s; a job held by anything but a conflict has nothing to draw and nothing to list", needed)
 		}
 	}
 }
 
-// TestAConflictPanelIsTitledByWhatAnAnswerActsOn is the defect a reviewer
-// would only find by destroying the wrong fact.
-//
-// A held job draws each conflict as two claim nodes, one per side. The queue
-// holds one item per conflict and that item names the subject, so
-// selectedRecord returns the subject whichever side was clicked — both sides'
-// buttons act on the same record. The panel, though, was titled with the
-// clicked side. Click the losing claim, read its statement at the top of the
-// panel, press Reject meaning "take this one out", and the record taken out is
-// the other one: the fact you meant to keep.
-//
-// Asserted against the page source because the bug is in which value reaches
-// the heading, and that is one line. The page is served whole, so the line is
-// in the body of every held job.
-func TestAConflictPanelIsTitledByWhatAnAnswerActsOn(t *testing.T) {
+// A conflict is answered as one queue item about its subject, so the review
+// panel is titled by the item and shows both claims beside it. The old page
+// drew each side as its own node and once titled the panel by the side
+// clicked while the buttons acted on the subject; the claims are now shown
+// side by side under the item, read from the held graph's conflicts.
+func TestAConflictItemShowsBothClaims(t *testing.T) {
 	f := serve(t, harness{})
-	id := f.aDDLJob(t)
-	page := pageBody(t, f, gateway.ViewPrefix+"jobs/"+id)
-
-	// The claim branch has to exist at all: without it every node, conflict
-	// sides included, is titled by its own label again.
-	if !strings.Contains(page, `if (n.kind === "claim")`) {
-		t.Fatal("showDetail does not distinguish a conflict's claim node, so both sides are titled by the side clicked while the buttons act on the subject")
-	}
-	// And the side that was clicked must still be somewhere, or the panel
-	// stops saying which of the two the reader is looking at.
-	if !strings.Contains(page, `row("side you clicked", n.label)`) {
-		t.Error("the clicked side is not shown, so the panel cannot say which claim the reader opened")
+	page := viewerPage(t, f)
+	for _, needed := range []string{"REVIEW_KIND_CONFLICT", "conflicts", "statement"} {
+		if !strings.Contains(page, needed) {
+			t.Errorf("the page never mentions %s; a conflict item cannot show the two claims it asks about", needed)
+		}
 	}
 }

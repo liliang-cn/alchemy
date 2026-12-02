@@ -151,6 +151,7 @@ var ReviewKindToProto = map[review.Kind]alchemyv1.ReviewKind{
 	review.KindGuess:         alchemyv1.ReviewKind_REVIEW_KIND_GUESS,
 	review.KindDuplicate:     alchemyv1.ReviewKind_REVIEW_KIND_DUPLICATE,
 	review.KindLowConfidence: alchemyv1.ReviewKind_REVIEW_KIND_LOW_CONFIDENCE,
+	review.KindUnchecked:     alchemyv1.ReviewKind_REVIEW_KIND_UNCHECKED,
 }
 
 // ReviewKindFromProto is ReviewKindToProto read the other way.

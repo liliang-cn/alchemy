@@ -36,6 +36,7 @@ func (r *run) reviewJob(rep verify.Report, res alchemy.Result) (alchemy.Result, 
 	items := review.Queue(rep, res, review.Options{
 		Reviewing:     r.req.Reviewing,
 		MinConfidence: r.req.MinConfidence,
+		All:           r.req.ReviewAll,
 		Rules:         r.rules(),
 	})
 	if len(items) == 0 {

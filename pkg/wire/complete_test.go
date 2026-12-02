@@ -213,7 +213,7 @@ func TestEveryClosedSetHasAWireName(t *testing.T) {
 func TestEveryReviewSetHasAWireName(t *testing.T) {
 	kinds := []review.Kind{
 		review.KindConflict, review.KindViolation, review.KindGuess,
-		review.KindDuplicate, review.KindLowConfidence,
+		review.KindDuplicate, review.KindLowConfidence, review.KindUnchecked,
 	}
 	if got, want := len(alchemyv1.ReviewKind_name), len(kinds)+1; got != want {
 		t.Errorf("the proto declares %d review kinds and this test names %d", got-1, len(kinds))

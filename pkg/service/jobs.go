@@ -71,6 +71,11 @@ func (s *Server) specOf(req *alchemyv1.CreateJobRequest) (JobSpec, error) {
 	if req.GetChunking().GetOverlap() < 0 {
 		return JobSpec{}, invalid("create: chunk overlap cannot be negative")
 	}
+	if req.GetReview().GetAllInferred() && !req.GetReview().GetEnabled() {
+		// Refused rather than ignored: a caller who asked for every record to
+		// be looked at and got a run nobody looked at has a sign-off nobody gave.
+		return JobSpec{}, invalid("create: all_inferred queues records for review, so it needs review.enabled")
+	}
 	if req.GetReview().GetMinConfidence() < 0 || req.GetReview().GetMinConfidence() > 1 {
 		return JobSpec{}, invalid("create: min_confidence is a confidence, so it lies between 0 and 1")
 	}
@@ -115,6 +120,7 @@ func (s *Server) specOf(req *alchemyv1.CreateJobRequest) (JobSpec, error) {
 		Review: review.Options{
 			Reviewing:     req.GetReview().GetEnabled(),
 			MinConfidence: req.GetReview().GetMinConfidence(),
+			All:           req.GetReview().GetAllInferred(),
 			Rules:         rules,
 		},
 	}, nil
@@ -151,6 +157,32 @@ func (s *Server) GetJob(ctx context.Context, req *alchemyv1.GetJobRequest) (*alc
 		return nil, wireError(err)
 	}
 	return jobToProto(j), nil
+}
+
+// ListJobs is every job the store still holds, newest first.
+//
+// The review count is read only for a held job, because only a held job has a
+// queue somebody is waiting on; for any other state "open items" would be a
+// number about a question nobody is asking.
+func (s *Server) ListJobs(ctx context.Context, _ *alchemyv1.ListJobsRequest) (*alchemyv1.ListJobsResponse, error) {
+	jobs, err := s.store.List(ctx)
+	if err != nil {
+		return nil, wireError(err)
+	}
+	out := &alchemyv1.ListJobsResponse{}
+	for _, j := range jobs {
+		sum := &alchemyv1.JobSummary{Job: jobToProto(j)}
+		if r := s.runFor(j.ID); r != nil {
+			for _, src := range r.spec.Sources {
+				sum.Sources = append(sum.Sources, src.Name)
+			}
+			if j.State == alchemy.JobNeedsReview {
+				sum.OpenItems = int32(openItems(r))
+			}
+		}
+		out.Jobs = append(out.Jobs, sum)
+	}
+	return out, nil
 }
 
 // DeleteJob withdraws a job and forgets everything held for it.

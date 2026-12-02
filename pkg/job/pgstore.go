@@ -342,6 +342,29 @@ func (p *PG) Get(ctx context.Context, id string) (alchemy.Job, error) {
 	return scanJob(p.pool.QueryRow(ctx, p.q(`SELECT `+jobCols+` FROM {s}.jobs WHERE id = $1`), id))
 }
 
+func (p *PG) List(ctx context.Context) ([]alchemy.Job, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, p.q(`SELECT `+jobCols+` FROM {s}.jobs ORDER BY seq DESC`))
+	if err != nil {
+		return nil, fmt.Errorf("job: postgres: %w", err)
+	}
+	defer rows.Close()
+	var out []alchemy.Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("job: postgres: %w", err)
+	}
+	return out, nil
+}
+
 func (p *PG) Delete(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err

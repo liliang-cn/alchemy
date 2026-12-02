@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/liliang-cn/alchemy/web"
 )
 
 // How a browser is authorised, which is the one question the view could not
@@ -244,7 +246,7 @@ func (v *viewer) refuse(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
-	_, _ = w.Write(signInPage())
+	_, _ = w.Write(web.Index())
 }
 
 // wantsHTML reports whether this looks like a browser navigating rather than a

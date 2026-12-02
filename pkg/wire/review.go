@@ -140,6 +140,7 @@ func ItemToProto(jobID string, it review.Item) *alchemyv1.ReviewItem {
 		Shape: it.Shape, Targets: Each(it.Targets, RefToProto),
 		SuppressedBy: RuleToProto(it.SuppressedBy),
 		Provenance:   ProvenanceToProto(it.Provenance),
+		Passage:      it.Passage,
 	}
 }
 
@@ -152,6 +153,7 @@ func ItemFromProto(it *alchemyv1.ReviewItem) review.Item {
 		Index: int(it.GetIndex()), Subject: it.GetSubject(), Summary: it.GetSummary(),
 		Shape: it.GetShape(), Targets: Each(it.GetTargets(), RefFromProto),
 		Provenance: ProvenanceFromProto(it.GetProvenance()),
+		Passage:    it.GetPassage(),
 	}
 	// Nil stays nil: review.Open asks exactly this pointer whether a person
 	// still has to answer the item, so an empty rule here would silently

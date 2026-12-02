@@ -352,7 +352,7 @@ func disputedRecord() alchemy.Result {
 // beside the picture is missing a word.
 func TestTheLegendNamesTheHumanProducer(t *testing.T) {
 	f := serve(t, harness{})
-	page := pageBody(t, f, gateway.ViewPrefix)
+	page := viewerPage(t, f)
 	if !strings.Contains(page, "human") {
 		t.Error("the legend never mentions the \"human\" producer; a record a person asserted would be drawn as an unknown one")
 	}
@@ -377,14 +377,16 @@ func TestTheLegendNamesTheHumanProducer(t *testing.T) {
 // job's state.
 func TestThePageNamesBothShapesOfACorrection(t *testing.T) {
 	f := serve(t, harness{})
-	page := pageBody(t, f, gateway.ViewPrefix)
+	page := viewerPage(t, f)
 	for _, word := range []string{"decision", "supersede", "REVIEW_VERB_EDIT", "REVIEW_VERB_REJECT"} {
 		if !strings.Contains(page, word) {
 			t.Errorf("the page never mentions %q; it cannot tell a person which of the two corrections it is making", word)
 		}
 	}
-	if !strings.Contains(page, "never removes") && !strings.Contains(page, "never deletes") {
-		t.Error("the page nowhere says that alchemy states a record is over rather than removing it; the word on the button has to say what actually happens")
+	// A correction of a delivered record names the record it retires: nothing
+	// is removed, and the dialog says which record is over.
+	if !strings.Contains(page, "retires") {
+		t.Error("the page nowhere says that a correction retires the old record rather than removing it; the dialog has to say what actually happens")
 	}
 }
 
@@ -394,7 +396,7 @@ func TestThePageNamesBothShapesOfACorrection(t *testing.T) {
 // tells a person their vocabulary is missing a word.
 func TestThePageCanShowWhatAnAssertionCameBackWith(t *testing.T) {
 	f := serve(t, harness{})
-	page := pageBody(t, f, gateway.ViewPrefix)
+	page := viewerPage(t, f)
 	for _, word := range []string{"proposals", "violations", "assertions"} {
 		if !strings.Contains(page, word) {
 			t.Errorf("the page never mentions %q; an assertion whose answer is not shown is a fact sent into the dark", word)

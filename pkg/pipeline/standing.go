@@ -179,6 +179,7 @@ func (r *run) settle(rules []review.Rule, ents []alchemy.Entity, rels []alchemy.
 	for _, it := range review.Queue(rep, res, review.Options{
 		Reviewing:     true,
 		MinConfidence: r.req.MinConfidence,
+		All:           r.req.ReviewAll,
 		Rules:         rules,
 	}) {
 		if it.SuppressedBy != nil {

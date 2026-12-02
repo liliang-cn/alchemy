@@ -116,6 +116,10 @@ type Store interface {
 	// caller's, and creating twice under it is idempotent.
 	Create(ctx context.Context, id string) (alchemy.Job, error)
 	Get(ctx context.Context, id string) (alchemy.Job, error)
+	// List returns every job the store still holds, newest first. It is how a
+	// person who did not start a job finds it: the browser view's home page,
+	// where a reviewer arrives without a job ID in hand.
+	List(ctx context.Context) ([]alchemy.Job, error)
 	// Cancel withdraws a job. It is the caller's move, not a node's, and it
 	// works whether the job is queued, running or held.
 	Cancel(ctx context.Context, id string) error

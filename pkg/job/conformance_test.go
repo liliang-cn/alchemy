@@ -52,6 +52,28 @@ func TestPGConformance(t *testing.T)  { conformance(t, pgFactory) }
 func conformance(t *testing.T, newStore factory) {
 	ctx := context.Background()
 
+	t.Run("ListIsNewestFirstAndForgetsADeletedJob", func(t *testing.T) {
+		s, _ := newStore(t, Config{PendingTTL: time.Hour})
+		var ids []string
+		for i := 0; i < 3; i++ {
+			j, err := s.Create(ctx, "")
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			ids = append(ids, j.ID)
+		}
+		if err := s.Delete(ctx, ids[1]); err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+		got, err := s.List(ctx)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		if len(got) != 2 || got[0].ID != ids[2] || got[1].ID != ids[0] {
+			t.Fatalf("list = %+v, want %s then %s", got, ids[2], ids[0])
+		}
+	})
+
 	t.Run("CreateMintsAnIDAndReportsWhenTheWorkDies", func(t *testing.T) {
 		s, _ := newStore(t, Config{PendingTTL: time.Hour})
 		j, err := s.Create(ctx, "")

@@ -69,6 +69,9 @@ const (
 	KindDuplicate Kind = "duplicate"
 	// KindLowConfidence — the model was unsure and said so.
 	KindLowConfidence Kind = "low_confidence"
+	// KindUnchecked — an inferred record nothing else flagged, queued only
+	// because the caller asked for every inferred record (Options.All).
+	KindUnchecked Kind = "unchecked"
 )
 
 // Item is one question for a person, carrying enough to answer it without
@@ -110,6 +113,9 @@ type Item struct {
 	// reviewer sees a schema on one side and a PDF on the other without
 	// looking anything up.
 	Provenance alchemy.Provenance `json:"provenance"`
+	// Passage is the text of the chunk Provenance names, when it names one.
+	// It is what a reviewer checks the record against; see attachPassages.
+	Passage string `json:"passage,omitempty"`
 }
 
 // Open is the part of a queue a person still has to answer. Everything else
@@ -177,6 +183,13 @@ type Options struct {
 	// threshold on their behalf would fill the queue with items whose presence
 	// nobody can explain.
 	MinConfidence float64
+	// All queues every inferred record that no other item already covers, as
+	// KindUnchecked. It is for the corpus whose every line needs a person's
+	// name on it — a controlled document — where a clean run would otherwise
+	// pass without anybody having read what the model said. Deterministic
+	// records are not queued: a CREATE TABLE has nobody to disagree with.
+	// Only meaningful with Reviewing.
+	All bool
 	// Rules are the `always` rules already recorded. An item whose class one
 	// of them covers comes back marked rather than missing — see
 	// Item.SuppressedBy — so that Apply can carry the rule's answer onto the

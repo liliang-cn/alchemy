@@ -46,6 +46,11 @@ service Alchemy {
   rpc GetJob(GetJobRequest) returns (Job) {
     option (google.api.http) = {get: "/v1/jobs/{job_id}"};
   }
+  // ListJobs is every job this service still holds, newest first: how a
+  // person who did not start a job finds it.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option (google.api.http) = {get: "/v1/jobs"};
+  }
   rpc GetResult(GetResultRequest) returns (Result) {
     option (google.api.http) = {get: "/v1/jobs/{job_id}/result"};
   }
@@ -310,6 +315,9 @@ enum ReviewKind {
   REVIEW_KIND_GUESS = 3;
   REVIEW_KIND_LOW_CONFIDENCE = 4;
   REVIEW_KIND_DUPLICATE = 5;
+  // An inferred record nothing else flagged, queued because the job asked for
+  // every inferred record to be looked at (ReviewOptions.all_inferred).
+  REVIEW_KIND_UNCHECKED = 6;
 }
 
 // ReviewVerb is what a reviewer did. §5c lists exactly four and the set is
@@ -397,6 +405,11 @@ message ReviewOptions {
   // Rules already recorded by an earlier `always`. Carried per job because the
   // service stores nothing between jobs (§4) — the caller keeps its own policy.
   repeated ReviewRule rules = 3;
+  // Queue every inferred record, not only the ones something flagged: a
+  // controlled document is signed off line by line, and a clean run would
+  // otherwise reach nobody. Deterministic records (DDL, CSV, graph imports,
+  // assertions) still pass straight through. Needs enabled.
+  bool all_inferred = 4;
 }
 
 // ReviewRule is a class of question that has already been answered: either by
@@ -476,6 +489,19 @@ message Job {
 }
 
 message GetJobRequest { string job_id = 1; }
+message ListJobsRequest {}
+message ListJobsResponse { repeated JobSummary jobs = 1; }
+// JobSummary is one line of the job list: the job, what it read, and how much
+// of its review queue is still unanswered.
+message JobSummary {
+  Job job = 1;
+  // The names of the sources the job was created over. Empty when this node
+  // did not admit the job (a clustered store lists every node's jobs).
+  repeated string sources = 2;
+  // Review items nobody has answered yet; non-zero only while the job is
+  // held for review on this node.
+  int32 open_items = 3;
+}
 message DeleteJobRequest { string job_id = 1; }
 message WatchJobRequest { string job_id = 1; }
 
@@ -984,6 +1010,12 @@ message ReviewItem {
   // a reader wanting "who decided this, and when" has to be able to tell a
   // standing policy from somebody's name.
   ReviewAnswer answer = 12;
+  // The text of the chunk the questioned record was read from, so a reviewer
+  // can check the record against what the source said without leaving the
+  // queue. Empty for a record that was not read from a chunk (a schema, a
+  // table, an assertion). A held job's result is refused, so this is the only
+  // place a reviewer of a held job can see the source at all.
+  string passage = 13;
 }
 
 // ReviewAnswer is one recorded decision, as read back rather than as given.

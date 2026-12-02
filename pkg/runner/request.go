@@ -38,6 +38,7 @@ func buildRequest(jobID string, spec service.JobSpec, in service.Inbox, configur
 
 		Reviewing:     spec.Review.Reviewing,
 		MinConfidence: spec.Review.MinConfidence,
+		ReviewAll:     spec.Review.All,
 		// Not a snapshot. The pipeline asks this while it runs, which is how a
 		// decision reaches an extraction that has not started (§6). See inbox.
 		Inbox: inboxOf(spec.Review.Rules, configured, in),

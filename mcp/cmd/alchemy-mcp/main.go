@@ -23,34 +23,15 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/liliang-cn/alchemy/connectors/cortexdb"
-	"github.com/liliang-cn/alchemy/connectors/dgraph"
-	"github.com/liliang-cn/alchemy/connectors/neo4j"
-	"github.com/liliang-cn/alchemy/connectors/pgvector"
-	"github.com/liliang-cn/alchemy/connectors/qdrant"
-	"github.com/liliang-cn/alchemy/connectors/rdf"
 	"github.com/liliang-cn/alchemy/mcp"
-	"github.com/liliang-cn/alchemy/pkg/recall"
+	"github.com/liliang-cn/alchemy/mcp/stores"
 )
-
-// stores is every connector that implements recall.Reader.
-//
-// All five, and CortexDB was the last to arrive. It used to be absent for a
-// reason worth keeping: its one enumeration had no filter for which import a
-// node belongs to, so three of the eight questions could not be answered over
-// it without either scanning the whole store or reporting a match count that
-// is not the real one. cortexdb v2.89.0 gave GraphFilter a property scope and
-// the connector a way to name its own batch.
-//
-// It is the one entry here whose -uri is a file path, because CortexDB is a
-// file rather than a server — and the one whose store holds things this load
-// did not put there, which is what the scoping is for.
-var stores = []string{"cortexdb", "dgraph", "neo4j", "pgvector", "qdrant", "rdf"}
 
 func main() {
 	fs := flag.NewFlagSet("alchemy-mcp", flag.ContinueOnError)
-	store := fs.String("store", "", "which store holds the graph: "+strings.Join(stores, ", "))
+	store := fs.String("store", "", "which store holds the graph: "+strings.Join(stores.Names, ", "))
 	uri := fs.String("uri", "", "how to reach it (bolt/neo4j URL, Qdrant or SPARQL base URL, CortexDB file path)")
+	collection := fs.String("collection", "", "the Qdrant collection (qdrant only)")
 	load := fs.String("load", "", "the load to answer from; every tool is scoped to it")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -62,7 +43,7 @@ func main() {
 	}
 
 	ctx := context.Background()
-	reader, closeIt, err := open(ctx, *store, *uri)
+	reader, closeIt, err := stores.Open(ctx, stores.Target{Name: *store, URI: *uri, Collection: *collection})
 	if err != nil {
 		fail(err.Error())
 	}
@@ -76,63 +57,6 @@ func main() {
 	if err := server.Run(ctx, &sdk.StdioTransport{}); err != nil {
 		fail(err.Error())
 	}
-}
-
-// open returns the reader for one store, and the function that closes it.
-func open(ctx context.Context, store, uri string) (recall.Reader, func(), error) {
-	switch store {
-	case "dgraph":
-		// -uri is the alpha's HTTP address, not its gRPC port: this connector
-		// speaks the HTTP API so that a buyer can reproduce any request it
-		// makes with curl. RunID is left empty because every read takes the
-		// load as an argument, which is what -load means here.
-		l, err := dgraph.Open(ctx, dgraph.Options{Endpoint: uri, Token: os.Getenv("ALCHEMY_MCP_TOKEN")})
-		if err != nil {
-			return nil, nil, fmt.Errorf("dgraph: %w", err)
-		}
-		return l, func() { _ = l.Close() }, nil
-	case "cortexdb":
-		// No credential: a CortexDB is a file, and reaching it is a matter of
-		// having the file. RunID is deliberately left empty — it is the write
-		// side's identity for a load, and every read below takes the load as
-		// an argument instead, which is the whole of what -load means here.
-		l, err := cortexdb.Open(uri, cortexdb.Options{})
-		if err != nil {
-			return nil, nil, fmt.Errorf("cortexdb: %w", err)
-		}
-		return l, func() { _ = l.Close() }, nil
-	case "neo4j":
-		l, err := neo4j.Open(ctx, uri, os.Getenv("ALCHEMY_MCP_USER"), os.Getenv("ALCHEMY_MCP_PASSWORD"), neo4j.Options{})
-		if err != nil {
-			return nil, nil, fmt.Errorf("neo4j: %w", err)
-		}
-		return l, func() { l.Close(ctx) }, nil
-	case "pgvector":
-		dsn := os.Getenv("ALCHEMY_MCP_DSN")
-		if dsn == "" {
-			return nil, nil, fmt.Errorf("pgvector needs ALCHEMY_MCP_DSN; a DSN carries a password and " +
-				"a password on the command line is a password in ps")
-		}
-		l, err := pgvector.Open(ctx, dsn, pgvector.Config{})
-		if err != nil {
-			return nil, nil, fmt.Errorf("pgvector: %w", err)
-		}
-		return l, l.Close, nil
-	case "qdrant":
-		l, err := qdrant.Open(ctx, uri, qdrant.Config{})
-		if err != nil {
-			return nil, nil, fmt.Errorf("qdrant: %w", err)
-		}
-		return l, func() {}, nil
-	case "rdf":
-		l, err := rdf.Open(ctx, rdf.Options{Endpoint: uri})
-		if err != nil {
-			return nil, nil, fmt.Errorf("rdf: %w", err)
-		}
-		return l, func() {}, nil
-	}
-	return nil, nil, fmt.Errorf("unknown -store %q; alchemy reads back from %s",
-		store, strings.Join(stores, ", "))
 }
 
 func fail(msg string) {

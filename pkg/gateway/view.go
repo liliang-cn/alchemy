@@ -78,8 +78,21 @@ func Views() []View {
 	return []View{{
 		Method: http.MethodGet,
 		Path:   ViewPrefix + "{$}",
-		Because: "The landing page. It backs no RPC because there is no ListJobs to back it — §4 means the " +
-			"service holds work in progress and not a catalogue — so this asks which job to open and nothing more.",
+		Because: "The landing page: the jobs this service holds, and a form that uploads files and starts one. " +
+			"It is the page a person arrives at without a job ID, which is every person who did not start the job.",
+	}, {
+		Method:  http.MethodGet,
+		Path:    ViewPrefix + "jobs",
+		Because: "ListJobs, reachable by a browser, for the cookie reason below: the landing page's list.",
+	}, {
+		Method:  http.MethodPost,
+		Path:    ViewPrefix + "jobs",
+		Because: "CreateJob, reachable by a browser, so a job can be started from the page that reviews it.",
+	}, {
+		Method: http.MethodPost,
+		Path:   ViewPrefix + "sources",
+		Because: "UploadSource, reachable by a browser, in the raw form /v1/sources also accepts: the file as " +
+			"itself in the body, its name and kind in the query string, streamed a frame at a time.",
 	}, {
 		Method: http.MethodPost,
 		Path:   ViewPrefix + "session",
@@ -92,10 +105,15 @@ func Views() []View {
 		Path:    ViewPrefix + "session",
 		Because: "Signing out. A cookie that cannot be given back is a cookie somebody leaves behind on a shared machine.",
 	}, {
+		Method:  http.MethodGet,
+		Path:    ViewPrefix + "jobs/{job_id}",
+		Because: "The page itself: the same embedded document as the landing page, drawing one job.",
+	}, {
 		Method: http.MethodGet,
-		Path:   ViewPrefix + "jobs/{job_id}",
-		Because: "The page itself: one self-contained document with no external script, because §5b's obligations " +
-			"are not met by a viewer that renders nothing on a machine with no internet access.",
+		Path:   ViewPrefix + "assets/{file}",
+		Because: "The view's script and stylesheet, embedded in the binary. Nothing is fetched from another " +
+			"origin, because §5b's obligations are not met by a viewer that renders nothing on a machine with " +
+			"no internet access.",
 	}, {
 		Method: http.MethodGet,
 		Path:   ViewPrefix + "jobs/{job_id}/graph",
@@ -140,9 +158,13 @@ func viewRoutes(next http.Handler, v *viewer) http.Handler {
 	mux := http.NewServeMux()
 	handlers := map[string]http.HandlerFunc{
 		http.MethodGet + " " + ViewPrefix + "{$}":                      v.landing,
+		http.MethodGet + " " + ViewPrefix + "jobs":                     v.jobs,
+		http.MethodPost + " " + ViewPrefix + "jobs":                    v.createJob,
+		http.MethodPost + " " + ViewPrefix + "sources":                 v.uploadSource,
 		http.MethodPost + " " + ViewPrefix + "session":                 v.signIn,
 		http.MethodDelete + " " + ViewPrefix + "session":               v.signOut,
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}":            v.page,
+		http.MethodGet + " " + ViewPrefix + "assets/{file}":            v.assets,
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/graph":      v.graph,
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/findings":   v.findings,
 		http.MethodPost + " " + ViewPrefix + "jobs/{job_id}/decisions": v.decisions,

@@ -17,7 +17,7 @@ PROTO   := proto/alchemy/v1/alchemy.proto
 # single include path is the whole of protoc's world. See proto/google/api.
 INCLUDE := -I proto
 
-.PHONY: all generate tools build test vet fmt clean
+.PHONY: all generate tools build test vet fmt clean web
 
 all: generate build test
 
@@ -68,3 +68,9 @@ fmt:
 
 clean:
 	rm -f proto/alchemy/v1/*.pb.go proto/alchemy/v1/*.pb.gw.go docs/*.swagger.json
+
+# web rebuilds the browser view into web/dist, which the binary embeds. dist/
+# is committed so that `go build` needs no Node; run this after changing
+# anything under web/src.
+web:
+	cd web && pnpm install --frozen-lockfile && pnpm build

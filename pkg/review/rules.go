@@ -204,6 +204,14 @@ func lowConfidenceShape(refKind, typ string, p alchemy.Provenance) string {
 		"producer="+string(p.Producer), modelOf(p))
 }
 
+// uncheckedShape is as narrow as lowConfidenceShape and for the same reason:
+// an `always` here accepts records nobody will read one by one, so it is
+// pinned to one type from one model.
+func uncheckedShape(refKind, typ string, p alchemy.Provenance) string {
+	return join("unchecked", refKind, "type="+typ,
+		"producer="+string(p.Producer), modelOf(p))
+}
+
 func modelOf(p alchemy.Provenance) string {
 	if p.Model == "" {
 		return ""

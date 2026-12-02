@@ -28,6 +28,14 @@ inferred edges, ontology violations, chunks that produced nothing, guessed
 mappings, model calls and tokens. Two sources that disagree stop the job at
 `JOB_STATE_NEEDS_REVIEW` until a person decides.
 
+## The pipeline
+
+```
+upload ─► job ─► extract ─► verify ─► review ─► result ─► alchemy-load ─► store ─► alchemy-mcp
+                                        │                                  (cortexdb, neo4j, …)
+                                        └─ /ui: each record beside the passage it came from
+```
+
 ## Run it
 
 ```sh
@@ -114,10 +122,43 @@ then paragraph, then fixed.
 
 ### Look at it
 
-Open `http://127.0.0.1:7432/ui/jobs/<job id>` and sign in with the token. The
-view draws the graph, shows each node's fields and provenance, answers open
-review questions, and takes `Assert`: a fact no document states, stamped with
-who asserted it and when.
+Open `http://127.0.0.1:7432/ui/` and sign in with the token. The home page
+lists the service's jobs with their state and open review items, and starts a
+new one: drop files, pick the kind, the model endpoint and the ontology, tick
+"Review every record", run. A model key typed there goes to that one job.
+
+A job's page draws the graph and shows, for any record, its provenance and the
+passage it was read from with the record's names highlighted. A held job's
+queue sits beside it: accept (`A`), reject (`R`), edit, `J`/`K` to move. On a
+delivered job, `Correct` states a corrected record that retires the old one,
+and `Assert` adds a fact no document states, stamped with who and when.
+
+The view is a React app in `web/`, built into `web/dist` and embedded in the
+binary, so nothing is fetched at run time. After changing `web/src`:
+
+```sh
+make web                                    # pnpm install + build into web/dist
+cd web && ALCHEMY_HTTP=http://127.0.0.1:7432 pnpm dev   # live reload on :43529
+```
+
+### Review
+
+By default only what something flagged reaches a person: conflicts, ontology
+violations, guessed mappings, possible duplicates, and records the model
+itself scored below `review.min_confidence`. A clean run reaches nobody.
+
+To sign off every line, as a controlled document needs, turn on `all_inferred`:
+
+```json
+"review": {"enabled": true, "all_inferred": true}
+```
+
+Every model-inferred record is queued as `unchecked` and the job is held until
+each one is accepted, rejected or edited. Records a schema, a table or a
+person stated pass straight through. Each queue item carries the source
+passage, so the reviewer compares the record with what the document said:
+in `/ui`, or through the API below. Accepted records carry the reviewer in
+`provenance.reviewed_by`; rejected ones are not delivered.
 
 ### Review and assertions
 
@@ -132,6 +173,20 @@ The full service is `proto/alchemy/v1/alchemy.proto`.
 
 ## Put it in a store
 
+From the command line, once a job has succeeded:
+
+```sh
+go build -o alchemy-load ./mcp/cmd/alchemy-load
+ALCHEMY_TOKEN_FILE=token ./alchemy-load -addr 127.0.0.1:7431 -job <job id> \
+  -store cortexdb -uri graph.db -load team-v1
+```
+
+`-wait 10m` waits for a running job. A job still held for review is refused,
+not loaded. Store credentials come from the same `ALCHEMY_MCP_*` variables
+alchemy-mcp reads.
+
+From Go:
+
 ```sh
 go get github.com/liliang-cn/alchemy/connectors
 ```
@@ -144,7 +199,7 @@ var r recall.Reader = l                       // the same eight questions on eve
 r.Find(ctx, "nightly-01", "ravel", 10)
 ```
 
-`neo4j`, `pgvector`, `qdrant`, `cortexdb`, `dgraph` and `rdf` each implement
+`neo4j`, `pgvector`, `qdrant` (with `-collection`), `cortexdb`, `dgraph` and `rdf` each implement
 `sink.Sink` and `recall.Reader`. CortexDB is a single SQLite file, which makes
 it the easiest way to carry a graph to another machine; `rdf` writes standard
 RDF that other graph tools read.
