@@ -191,7 +191,7 @@ func (l *Loader) writeEntities(ctx context.Context, p *plan, chunks map[int]bool
 			}
 			meta[l.opts.ReservedPrefix+keyAliases] = string(b)
 		}
-		if err := attributeMeta(e.Attributes, l.opts.ReservedPrefix, meta); err != nil {
+		if err := entityAttributeMeta(e.Attributes, l.opts.ReservedPrefix, meta); err != nil {
 			return fmt.Errorf("entity %s: %w", e.ID, err)
 		}
 		// The knowledge contract's answer to "how is this true", written last so

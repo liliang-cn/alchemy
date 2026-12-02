@@ -31,9 +31,8 @@ import (
 // bookkeeping and everything CortexDB writes on its own nodes is CortexDB's,
 // and neither belongs in a map whose documented meaning is "what the source
 // said about this thing". The list of CortexDB's own names is cortexNodeProps
-// — the same list preflight refuses a source attribute for colliding with, so
-// the write side and the read side cannot come to disagree about which names
-// are taken.
+// — the same list the write side protects. A source description is preserved
+// separately and restored below; it never overwrites the store's description.
 func (l *Loader) Describe(ctx context.Context, load, id string) (recall.Description, error) {
 	ok, err := l.finished(ctx, load)
 	if err != nil {
@@ -61,7 +60,10 @@ func (l *Loader) Describe(ctx context.Context, load, id string) (recall.Descript
 			return recall.Description{}, fmt.Errorf("cortexdb: aliases of %q in load %q: %w", id, load, err)
 		}
 	}
-	d.Attributes = l.attributesOf(node.Properties, pre)
+	d.Attributes, err = l.attributesOf(node.Properties, pre)
+	if err != nil {
+		return recall.Description{}, fmt.Errorf("cortexdb: attributes of %q in load %q: %w", id, load, err)
+	}
 	return d, nil
 }
 
@@ -72,7 +74,8 @@ func (l *Loader) Describe(ctx context.Context, load, id string) (recall.Descript
 // CortexDB's; both are removals. The third step is a restoration: CortexDB's
 // metadata is map[string]string, so a number, a boolean or a nested object was
 // written as its JSON text, and attributeMeta listed exactly which keys that
-// happened to under the reserved json_attrs key.
+// happened to under the reserved json_attrs key. The source_description field
+// is also decoded, restoring the attribute that cannot live on the node itself.
 //
 // Reading that list rather than guessing is the point. Trying json.Unmarshal
 // on every value and keeping what parses would turn the string "2024" into the
@@ -80,7 +83,7 @@ func (l *Loader) Describe(ctx context.Context, load, id string) (recall.Descript
 // source said into something a reader would then compare against a number. The
 // list is why the write is reversible; without it the encoding would be lossy
 // in the direction nobody checks.
-func (l *Loader) attributesOf(props map[string]interface{}, pre string) map[string]any {
+func (l *Loader) attributesOf(props map[string]interface{}, pre string) (map[string]any, error) {
 	encoded := map[string]bool{}
 	if list := prop(props, pre+keyJSONAttrs); list != "" {
 		for _, k := range strings.Split(list, ",") {
@@ -117,10 +120,17 @@ func (l *Loader) attributesOf(props map[string]interface{}, pre string) map[stri
 		}
 		out[k] = decoded
 	}
-	if len(out) == 0 {
-		return nil
+	if raw := prop(props, pre+keySourceDescription); raw != "" {
+		var value any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			return nil, fmt.Errorf("decoding source description: %w", err)
+		}
+		out["description"] = value
 	}
-	return out
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // Cite resolves a [source#index] marker to the text it names.

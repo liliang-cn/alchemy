@@ -45,27 +45,28 @@ import (
 // and distrust — and quietly turning one into the other would change what every
 // GraphRAG answer is ranked by without anybody having asked.
 const (
-	keyRun           = "run"
-	keyEntityID      = "id"
-	keyDeclaredType  = "declared_type"
-	keyAliases       = "aliases"
-	keyEdgeKey       = "key"
-	keySource        = "source"
-	keyChunk         = "chunk"
-	keyProducer      = "producer"
-	keyDeterministic = "deterministic"
-	keyModel         = "model"
-	keyOntology      = "ontology"
-	keyChunking      = "chunking"
-	keyConfidence    = "confidence"
-	keyReviewedBy    = "reviewed_by"
-	keyRuleSet       = "rule_set"
-	keyRuledBy       = "ruled_by"
-	keyBy            = "by"
-	keyAt            = "at"
-	keyJSONAttrs     = "json_attrs"
-	keyAssertions    = "assertions"
-	keyProvenance    = "provenance"
+	keyRun               = "run"
+	keyEntityID          = "id"
+	keyDeclaredType      = "declared_type"
+	keyAliases           = "aliases"
+	keyEdgeKey           = "key"
+	keySource            = "source"
+	keyChunk             = "chunk"
+	keyProducer          = "producer"
+	keyDeterministic     = "deterministic"
+	keyModel             = "model"
+	keyOntology          = "ontology"
+	keyChunking          = "chunking"
+	keyConfidence        = "confidence"
+	keyReviewedBy        = "reviewed_by"
+	keyRuleSet           = "rule_set"
+	keyRuledBy           = "ruled_by"
+	keyBy                = "by"
+	keyAt                = "at"
+	keyJSONAttrs         = "json_attrs"
+	keySourceDescription = "source_description"
+	keyAssertions        = "assertions"
+	keyProvenance        = "provenance"
 )
 
 // provenanceMeta flattens one Provenance into CortexDB's string-valued
@@ -135,6 +136,36 @@ func renderProvenance(p alchemy.Provenance) string {
 		b.WriteString(", ruled by " + p.RuledBy)
 	}
 	return b.String()
+}
+
+// Source descriptions have a separate storage field. Other node properties and
+// the provenance namespace must still be refused rather than overwritten.
+func checkEntityAttributes(attrs map[string]any, prefix string) error {
+	other := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		if k != "description" {
+			other[k] = v
+		}
+	}
+	return checkAttributes(other, prefix, cortexNodeProps, "CortexDB writes on an entity node")
+}
+
+// entityAttributeMeta preserves a source's description separately from the
+// store's own node description, without changing its JSON value or provenance.
+func entityAttributeMeta(attrs map[string]any, prefix string, into map[string]string) error {
+	other := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		if k == "description" {
+			blob, err := json.Marshal(v)
+			if err != nil {
+				return fmt.Errorf("encoding source description: %w", err)
+			}
+			into[prefix+keySourceDescription] = string(blob)
+		} else {
+			other[k] = v
+		}
+	}
+	return attributeMeta(other, prefix, into)
 }
 
 // attributeMeta turns the source's free-form Attributes into CortexDB's

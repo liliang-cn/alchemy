@@ -74,8 +74,9 @@ type Options struct {
 	Collection string
 
 	// ReservedPrefix separates alchemy's own metadata keys from the source's
-	// attributes. Everything under the prefix is ours; everything else is what
-	// the model said, verbatim.
+	// attributes. A source's description is JSON-encoded under
+	// <prefix>source_description to keep CortexDB's own description intact;
+	// Describe restores it under its original attribute name.
 	ReservedPrefix string
 
 	// BatchSize is how many records go in one CortexDB batch. §8.4: a large

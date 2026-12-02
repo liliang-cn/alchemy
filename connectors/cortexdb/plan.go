@@ -460,7 +460,7 @@ func (p *plan) addEntities(batch []alchemy.Entity) error {
 		if prev, dup := p.ids[e.ID]; dup {
 			return fmt.Errorf("entities %d and %d share the ID %q; one would silently overwrite the other", prev, i, e.ID)
 		}
-		if err := checkAttributes(e.Attributes, p.opts.ReservedPrefix, cortexNodeProps, "CortexDB writes on an entity node"); err != nil {
+		if err := checkEntityAttributes(e.Attributes, p.opts.ReservedPrefix); err != nil {
 			return fmt.Errorf("entity %s: %w", e.ID, err)
 		}
 		p.res.Entities = append(p.res.Entities, e)
