@@ -50,10 +50,10 @@ func TestAStrictSchemaIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 
 // The one place CortexDB can silently undo this connector's central decision.
 //
-// When the target store's active schema declares an object type with a
-// name-shaped primary key, CortexDB keys the node on the entity's *name* —
-// entity:system:superai — and this run's namespace is gone. Two imports of two
-// documents that both mention SuperAI become one node. That is entity
+// When the target store's active schema declares an object type whose primary
+// key the entity states, CortexDB keys the node on that value —
+// entity:system:go — and this run's namespace is gone. Two imports of two
+// documents that both describe a Go system become one node. That is entity
 // resolution, which §5 defers to a second release, being done by the store on
 // the way in and reported to nobody.
 //
@@ -63,17 +63,34 @@ func TestAStrictSchemaIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 // that mode. A connector that had guarded on the mode instead of on the ids
 // would have let it through.
 //
+// Until CortexDB v2.148 a name-shaped key was enough: every entity has a name.
+// Since then a vocabulary re-keys only an entity that states its key itself, so
+// the key here is an attribute the fixture's SuperAI carries ("lang"), which is
+// written into metadata as the source said it.
+//
 // The connector cannot stop CortexDB from doing it and does not try: it is a
 // reasonable answer to CortexDB's own question. It asks CortexDB where the nodes
 // went — the upsert returns the ids it used — and refuses the load when they are
 // not where the run asked for them. Asked rather than re-derived, because the
-// rule is CortexDB's and a copy of it would go stale in silence.
+// rule is CortexDB's and a copy of it would go stale in silence — as the old
+// name-keyed version of this test did.
 func TestAnOntologyThatRekeysEntitiesIsRefusedRatherThanObeyed(t *testing.T) {
 	l := openLocal(t, Options{RunID: "run-O"})
-	declare(t, l, cdb.OntologyEnforcementVocabulary, "name")
+	declare(t, l, cdb.OntologyEnforcementVocabulary, "lang")
 
 	if _, err := l.Load(context.Background(), fixture()); !errors.Is(err, ErrRekeyed) {
-		t.Fatalf("Load into a name-keyed store: err = %v, want ErrRekeyed", err)
+		t.Fatalf("Load into a store keyed on a stated attribute: err = %v, want ErrRekeyed", err)
+	}
+}
+
+// A vocabulary keyed by name leaves an entity that only has a name where its
+// writer put it, so the load goes through with this run's ids.
+func TestANameKeyedVocabularyKeepsOurIDs(t *testing.T) {
+	l := openLocal(t, Options{RunID: "run-O1"})
+	declare(t, l, cdb.OntologyEnforcementVocabulary, "name")
+
+	if _, err := l.Load(context.Background(), fixture()); err != nil {
+		t.Fatalf("Load into a name-keyed vocabulary: %v", err)
 	}
 }
 
