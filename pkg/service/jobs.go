@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"regexp"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 	"github.com/liliang-cn/alchemy/pkg/job"
@@ -10,6 +11,10 @@ import (
 	alchemyv1 "github.com/liliang-cn/alchemy/proto/alchemy/v1"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
+
+// jobIDKey is what an idempotency key may be: a job id that is one URL path
+// segment as it is, with no verb separator in it.
+var jobIDKey = regexp.MustCompile(`^[A-Za-z0-9._~@-]{1,128}$`)
 
 // CreateJob admits a job and starts it.
 //
@@ -57,6 +62,13 @@ func (s *Server) CreateJob(ctx context.Context, req *alchemyv1.CreateJobRequest)
 func (s *Server) specOf(req *alchemyv1.CreateJobRequest) (JobSpec, error) {
 	if len(req.GetSourceIds()) == 0 {
 		return JobSpec{}, invalid("create: a job with no sources has nothing to import")
+	}
+	if k := req.GetIdempotencyKey(); k != "" && !jobIDKey.MatchString(k) {
+		// The key becomes the job's id, and the id is a path segment on every
+		// route and in the review page: a "/" splits it, a ":" reads as a verb
+		// (result:stream). Refused here, not mangled, because a client that
+		// retries with the key it sent must find the job under that key.
+		return JobSpec{}, invalid("create: idempotency key %q becomes the job id and must be 1-128 of A-Z a-z 0-9 . _ ~ @ -", k)
 	}
 	sources, err := s.sourcesFor(req.GetSourceIds())
 	if err != nil {

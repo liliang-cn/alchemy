@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
@@ -169,5 +170,25 @@ func TestAnIdempotencyKeyMakesCreateJobARetry(t *testing.T) {
 	awaitState(t, cli, first.GetId(), alchemyv1.JobState_JOB_STATE_SUCCEEDED)
 	if n := len(runs); n != 1 {
 		t.Errorf("the runner ran %d times, want 1", n)
+	}
+}
+
+// The key becomes the job id, and the id is a path segment on every route: a
+// key that would split it or read as a verb is refused rather than admitted
+// under an id no URL can name.
+func TestAnIdempotencyKeyThatCannotBeAPathSegmentIsRefused(t *testing.T) {
+	cli := dial(t, harness{run: func(_ context.Context, _ string, _ service.JobSpec, _ chan<- service.Event, _ service.Inbox) (alchemy.Result, error) {
+		return alchemy.Result{}, nil
+	}})
+	src := upload(t, cli, "a.sql", alchemyv1.SourceKind_SOURCE_KIND_DDL, []byte("x"))
+	for _, key := range []string{"a/b", "job:cancel", "with space", strings.Repeat("k", 129)} {
+		_, err := cli.CreateJob(authed(context.Background()), &alchemyv1.CreateJobRequest{SourceIds: []string{src}, Ontology: "crm", IdempotencyKey: key})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Errorf("key %q answered %v, want InvalidArgument", key, err)
+		}
+	}
+	ok := create(t, cli, &alchemyv1.CreateJobRequest{SourceIds: []string{src}, Ontology: "crm", IdempotencyKey: "sf.huaduan.d1.v2.smartfactory-huaduan@3.1"})
+	if ok.GetId() != "sf.huaduan.d1.v2.smartfactory-huaduan@3.1" {
+		t.Errorf("id = %q", ok.GetId())
 	}
 }
