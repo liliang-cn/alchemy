@@ -12,7 +12,6 @@ import (
 	"github.com/liliang-cn/alchemy/pkg/budget"
 	"github.com/liliang-cn/alchemy/pkg/cache"
 	"github.com/liliang-cn/alchemy/pkg/gateway"
-	"github.com/liliang-cn/alchemy/pkg/job"
 	"github.com/liliang-cn/alchemy/pkg/review"
 	"github.com/liliang-cn/alchemy/pkg/runner"
 	"github.com/liliang-cn/alchemy/pkg/service"
@@ -39,13 +38,24 @@ type server struct {
 	// stopGateway releases the registration the gateway made against its
 	// context.
 	stopGateway context.CancelFunc
+	// closeStore releases external store resources (such as a Postgres pool and
+	// budget listener) after the service has drained all running jobs.
+	closeStore func()
+}
+
+// closeResources releases any external store resources held by this server.
+func (sv *server) closeResources() {
+	if sv.closeStore != nil {
+		sv.closeStore()
+		sv.closeStore = nil
+	}
 }
 
 // build assembles the program. It is separate from main and from listening so
 // that a test can start the whole thing on a port the operating system picks
 // and stop it again.
 func build(s settings, token string, rules []review.Rule) (*server, error) {
-	b, err := modelBudget(s)
+	bundle, err := openStore(context.Background(), s)
 	if err != nil {
 		return nil, err
 	}
@@ -53,21 +63,24 @@ func build(s settings, token string, rules []review.Rule) (*server, error) {
 	// policy about extraction, and it reaches a job the same way the budget
 	// and the cache do: as configuration the process was started with, in
 	// front of whatever the job itself supplied.
-	run, err := runner.New(runner.Config{Factory: modelFactory{}, Budget: b, Cache: extractCache(s), Rules: rules})
+	run, err := runner.New(runner.Config{Factory: modelFactory{}, Budget: bundle.budget, Cache: bundle.cache, Rules: rules})
 	if err != nil {
+		if bundle.close != nil {
+			bundle.close()
+		}
 		return nil, err
 	}
 	svc, err := service.New(service.Config{
-		Runner: run,
-		// §8.3: in-memory is the single-node default and what a buyer
-		// evaluating the product runs. §8.4's admission control is the
-		// capacity: a queue that accepts everything is a queue that OOMs.
-		Store:      job.New(job.Config{Capacity: s.capacity}),
+		Runner:     run,
+		Store:      bundle.jobs,
 		Token:      token,
 		Spool:      s.spool,
 		SweepEvery: s.sweepEvery,
 	})
 	if err != nil {
+		if bundle.close != nil {
+			bundle.close()
+		}
 		return nil, err
 	}
 	// The service exposes the credential check; installing it is the binary's
@@ -81,7 +94,7 @@ func build(s settings, token string, rules []review.Rule) (*server, error) {
 	)
 	alchemyv1.RegisterAlchemyServer(gs, svc)
 
-	return &server{grpc: gs, svc: svc}, nil
+	return &server{grpc: gs, svc: svc, closeStore: bundle.close}, nil
 }
 
 // attachGateway builds the REST surface in front of our own gRPC server.
@@ -216,6 +229,7 @@ func (sv *server) serve(ctx context.Context, lis, httpLis net.Listener) error {
 		sv.stopHTTP()
 		sv.grpc.GracefulStop()
 		sv.svc.Close()
+		sv.closeResources()
 	}()
 
 	err := sv.grpc.Serve(lis)

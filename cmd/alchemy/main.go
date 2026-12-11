@@ -33,6 +33,10 @@ func run(args []string, getenv func(string) string, stdout, stderr *os.File) err
 	if err != nil {
 		return err
 	}
+	s.storeDSN, err = readStoreDSN(s, getenv)
+	if err != nil {
+		return err
+	}
 	// Before the port is bound and before anything is admitted: a policy that
 	// cannot explain itself stops the process, not the first job of the night.
 	rules, err := readRules(s)
@@ -46,6 +50,7 @@ func run(args []string, getenv func(string) string, stdout, stderr *os.File) err
 	}
 	lis, err := net.Listen("tcp", s.addr)
 	if err != nil {
+		sv.closeResources()
 		return fmt.Errorf("alchemy: listening on %s: %w", s.addr, err)
 	}
 	// Bound here rather than inside serve so that both ports are either taken
@@ -56,6 +61,7 @@ func run(args []string, getenv func(string) string, stdout, stderr *os.File) err
 	if s.httpAddr != "" {
 		if httpLis, err = net.Listen("tcp", s.httpAddr); err != nil {
 			lis.Close()
+			sv.closeResources()
 			return fmt.Errorf("alchemy: listening on %s for the gateway: %w", s.httpAddr, err)
 		}
 	}

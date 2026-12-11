@@ -11,6 +11,7 @@ type format string
 
 const (
 	formatPDF      format = "pdf"
+	formatDOCX     format = "docx"
 	formatHTML     format = "html"
 	formatMarkdown format = "markdown"
 	formatText     format = "text"
@@ -44,6 +45,9 @@ func detect(source string, prefix []byte) format {
 	if hasPDFSignature(prefix) {
 		return formatPDF
 	}
+	if hasZIPSignature(prefix) {
+		return formatDOCX
+	}
 	if hasHTMLSignature(prefix) {
 		return formatHTML
 	}
@@ -65,6 +69,13 @@ func detect(source string, prefix []byte) format {
 // a "%PDF-" found further in is more likely to be a code block in prose.
 func hasPDFSignature(prefix []byte) bool {
 	return strings.HasPrefix(string(prefix), "%PDF-")
+}
+
+// hasZIPSignature matches a ZIP local file header ("PK\x03\x04"), which is how
+// OOXML containers such as .docx start. readDOCX verifies that the archive
+// actually holds word/document.xml and refuses any other ZIP with ErrNotText.
+func hasZIPSignature(prefix []byte) bool {
+	return len(prefix) >= 4 && prefix[0] == 'P' && prefix[1] == 'K' && prefix[2] == 0x03 && prefix[3] == 0x04
 }
 
 // hasHTMLSignature looks for the markers a document uses to declare itself

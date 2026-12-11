@@ -25,7 +25,7 @@ func startupLine(s settings, token string) string {
 	fmt.Fprintf(&b, " http=%s", httpLabel(s.httpAddr))
 	fmt.Fprintf(&b, " ui=%s", uiLabel(s.httpAddr))
 	fmt.Fprintf(&b, " spool=%s", spoolLabel(s.spool))
-	fmt.Fprintf(&b, " store=%s capacity=%d sweep=%s", storeMemory, s.capacity, s.sweepEvery)
+	fmt.Fprintf(&b, " store=%s capacity=%d sweep=%s", storeLabel(s.store), s.capacity, s.sweepEvery)
 	fmt.Fprintf(&b, " model-concurrency=%s", concurrencyLabel(s.modelConcurrency))
 	fmt.Fprintf(&b, " extract-cache=%s", cacheLabel(s.extractCache))
 	fmt.Fprintf(&b, " rules=%s", rulesLabel(s.rules))
@@ -68,6 +68,13 @@ func uiLabel(addr string) string {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port) + gateway.ViewPrefix
+}
+
+func storeLabel(store string) string {
+	if store == "" {
+		return storeMemory
+	}
+	return store
 }
 
 func spoolLabel(dir string) string {

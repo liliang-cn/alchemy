@@ -2,7 +2,6 @@ package tabular
 
 import (
 	"bufio"
-	"encoding/csv"
 	"fmt"
 	"io"
 	"strings"
@@ -30,8 +29,8 @@ func stripBOM(br *bufio.Reader) {
 // empty name makes a column unreferenceable rather than ambiguous: no mapping
 // can name it, nothing else in the table is affected, so the column is left out
 // and the caller is told which one.
-func readHeader(source string, cr *csv.Reader) ([]string, []alchemy.Violation, error) {
-	rec, err := cr.Read()
+func readHeader(source string, src rowSource) ([]string, []alchemy.Violation, error) {
+	rec, err := src.readRow()
 	if err == io.EOF {
 		// "EOF" is a true description of an empty source and a useless one.
 		return nil, nil, fmt.Errorf("the source has no header row")
@@ -39,8 +38,8 @@ func readHeader(source string, cr *csv.Reader) ([]string, []alchemy.Violation, e
 	if err != nil {
 		return nil, nil, err
 	}
-	head := make([]string, len(rec))
-	for i, h := range rec {
+	head := make([]string, len(rec.fields))
+	for i, h := range rec.fields {
 		head[i] = strings.TrimSpace(strings.TrimPrefix(h, bom))
 	}
 	var vs []alchemy.Violation

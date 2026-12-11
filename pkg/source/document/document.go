@@ -62,6 +62,8 @@ func Read(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (Res
 	switch detect(source, prefix) {
 	case formatPDF:
 		return readPDF(ctx, source, br, ocr)
+	case formatDOCX:
+		return readDOCX(ctx, source, br, ocr)
 	case formatHTML:
 		return readHTML(ctx, source, br)
 	case formatMarkdown, formatText:

@@ -171,9 +171,14 @@ type chunkOutcome struct {
 }
 
 // one chunk, one call.
-func extractChunk(ctx context.Context, c alchemy.Chunk, sys string, opts Options) chunkOutcome {
+func extractChunk(ctx context.Context, c alchemy.Chunk, sys string, schema *alchemy.JSONSchema, opts Options) chunkOutcome {
 	out := chunkOutcome{chunk: c, calls: 1}
-	resp, err := opts.LLM.Complete(ctx, alchemy.LLMRequest{System: sys, Prompt: userPrompt(c), JSON: true})
+	resp, err := opts.LLM.Complete(ctx, alchemy.LLMRequest{
+		System:     sys,
+		Prompt:     userPrompt(c),
+		JSON:       true,
+		JSONSchema: schema,
+	})
 	out.tokens = resp.Tokens
 	if err != nil {
 		out.unread = unreadChunk(c, err.Error())
@@ -246,13 +251,13 @@ func guessesOf(c alchemy.Chunk, r reply, opts Options) []alchemy.Guess {
 // so the guarantee is applied to the answer, on a call that was made and is
 // billed. What it buys is that the graph never contains a proposal a person
 // has already ruled on, whatever the model did with being told.
-func chunkWork(ctx context.Context, c alchemy.Chunk, vocab string, opts Options) chunkOutcome {
+func chunkWork(ctx context.Context, c alchemy.Chunk, vocab string, schema *alchemy.JSONSchema, opts Options) chunkOutcome {
 	opts.settled = opts.inForce()
 	sys := vocab
 	if len(opts.settled.Told) > 0 {
 		sys = systemPrompt(opts.Vocabulary, opts.settled.Told)
 	}
-	out := cachedOutcome(ctx, c, sys, opts)
+	out := cachedOutcome(ctx, c, sys, schema, opts)
 	// A chunk nobody could read has no proposal to rule on, and a rule that
 	// "settled" an empty list would quietly turn an endpoint failure into a
 	// chunk a reviewer had dealt with.
@@ -283,13 +288,13 @@ var errNotBought = errors.New("extract: this chunk produced no answer to cache")
 // it came from, its index, the strategy that cut it — is provenance rather than
 // question, so it is restamped on the way out rather than keyed on. See
 // adoptedBy.
-func cachedOutcome(ctx context.Context, c alchemy.Chunk, sys string, opts Options) chunkOutcome {
+func cachedOutcome(ctx context.Context, c alchemy.Chunk, sys string, schema *alchemy.JSONSchema, opts Options) chunkOutcome {
 	var bought chunkOutcome
 	// The error is discarded rather than inspected: errNotBought is the only
 	// error this producer can return, and the unread it stands for is already
 	// on bought, along with the call that bought it.
 	entry, hit, _ := cache.Fetch(ctx, opts.Cache, keyFor(c, opts), func(ctx context.Context) (cache.Entry, error) {
-		bought = extractChunk(ctx, c, sys, opts)
+		bought = extractChunk(ctx, c, sys, schema, opts)
 		if bought.unread != nil {
 			return cache.Entry{}, errNotBought
 		}
@@ -453,6 +458,13 @@ func run(ctx context.Context, chunks []alchemy.Chunk, opts Options) []chunkOutco
 	// inside chunkWork: that is the whole of §6's promise that a decision
 	// reaches an extraction that has not run yet.
 	sys := systemPrompt(opts.Vocabulary, nil)
+	var schema *alchemy.JSONSchema
+	if len(opts.Vocabulary.Entities) > 0 {
+		schema = &alchemy.JSONSchema{
+			Name:   "alchemy_extraction",
+			Schema: opts.Vocabulary.ExtractionSchema(),
+		}
+	}
 	out := make([]chunkOutcome, len(chunks))
 
 	n := opts.Concurrency
@@ -478,7 +490,7 @@ func run(ctx context.Context, chunks []alchemy.Chunk, opts Options) []chunkOutco
 				out[i] = chunkOutcome{chunk: c, unread: unreadChunk(c, err.Error())}
 				return
 			}
-			out[i] = chunkWork(ctx, c, sys, opts)
+			out[i] = chunkWork(ctx, c, sys, schema, opts)
 		}(i, c)
 	}
 	wg.Wait()

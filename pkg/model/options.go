@@ -29,6 +29,13 @@ import (
 //	temperature     a float, e.g. "0.2"
 //	max_tokens      an integer, e.g. "4096"
 //
+// Language models (NewLLM):
+//
+//	response_format "auto" (default: json_schema when supplied, falling back to
+//	                json_object if rejected with 400), "json_schema" (always
+//	                send json_schema without fallback), or "json_object" (always
+//	                send json_object).
+//
 // Embedding models (NewEmbedder):
 //
 //	dimensions      an integer, e.g. "768"
@@ -39,12 +46,17 @@ import (
 // config says one thing, the endpoint does another, and the gap is found in
 // the week somebody wonders why the temperature never mattered.
 const (
-	optPath        = "path"
-	optTimeout     = "timeout"
-	optTemperature = "temperature"
-	optMaxTokens   = "max_tokens"
-	optDimensions  = "dimensions"
-	headerPrefix   = "header."
+	optPath           = "path"
+	optTimeout        = "timeout"
+	optTemperature    = "temperature"
+	optMaxTokens      = "max_tokens"
+	optDimensions     = "dimensions"
+	optResponseFormat = "response_format"
+	headerPrefix      = "header."
+
+	rfAuto       = "auto"
+	rfJSONSchema = "json_schema"
+	rfJSONObject = "json_object"
 )
 
 // settings is everything Options can say, already parsed. The scalar knobs are
@@ -52,12 +64,13 @@ const (
 // sent no temperature field, because a gateway's own default is a better
 // answer than a zero this package invented.
 type settings struct {
-	path        string
-	timeout     time.Duration
-	headers     map[string]string
-	temperature *float64
-	maxTokens   *int
-	dimensions  *int
+	path           string
+	timeout        time.Duration
+	headers        map[string]string
+	temperature    *float64
+	maxTokens      *int
+	dimensions     *int
+	responseFormat string
 }
 
 // parseOptions reads opts, accepting only the keys allowed for this kind of
@@ -138,6 +151,13 @@ func parseOptions(opts map[string]string, defaultPath string, allowed map[string
 				return settings{}, configErrorf("option %q: %q must be positive", k, v)
 			}
 			s.dimensions = &n
+		case optResponseFormat:
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case rfAuto, rfJSONSchema, rfJSONObject:
+				s.responseFormat = strings.ToLower(strings.TrimSpace(v))
+			default:
+				return settings{}, configErrorf("option %q: %q must be %q, %q or %q", k, v, rfAuto, rfJSONSchema, rfJSONObject)
+			}
 		}
 	}
 	return s, nil
@@ -157,6 +177,7 @@ func sortedKeys(m map[string]bool) []string {
 // does nothing.
 var (
 	chatOptions  = map[string]bool{optPath: true, optTimeout: true, optTemperature: true, optMaxTokens: true}
+	llmOptions   = map[string]bool{optPath: true, optTimeout: true, optTemperature: true, optMaxTokens: true, optResponseFormat: true}
 	embedOptions = map[string]bool{optPath: true, optTimeout: true, optDimensions: true}
 )
 

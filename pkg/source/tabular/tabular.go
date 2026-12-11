@@ -43,9 +43,14 @@ import (
 
 // Options configures one read.
 type Options struct {
-	// Delimiter is the field separator. Zero means sniff it (see sniff.go),
-	// and a sniff that cannot decide is an error rather than a pick.
+	// Delimiter is the field separator for delimited text sources. Zero means
+	// sniff it (see sniff.go), and a sniff that cannot decide is an error
+	// rather than a pick. Ignored for .xlsx workbooks.
 	Delimiter rune
+	// Sheet names the worksheet to read from an .xlsx workbook. Empty reads
+	// the workbook's first sheet; a name that does not match any sheet is an
+	// error rather than a silent fallback. Ignored for CSV/TSV sources.
+	Sheet string
 	// Mapping, when supplied, is used verbatim: no model is called and the
 	// result carries no Guess, because nothing was guessed.
 	Mapping *Mapping
@@ -104,30 +109,48 @@ type Result struct {
 // reports no calls makes an expensive retry look free.
 func Read(ctx context.Context, source string, r io.Reader, opts Options) (Result, error) {
 	br := bufio.NewReaderSize(r, sniffWindow)
-	stripBOM(br)
-	delim := opts.Delimiter
-	if delim == 0 {
-		var err error
-		if delim, err = sniff(br); err != nil {
+
+	var src rowSource
+	var setWidth func(int)
+	if isZIPPrefix(br) {
+		xs, cleanup, err := openXLSX(ctx, br, opts.Sheet)
+		if err != nil {
 			return Result{}, sourceErr(source, err)
 		}
+		defer cleanup()
+		src = xs
+		setWidth = xs.setWidth
+	} else {
+		stripBOM(br)
+		delim := opts.Delimiter
+		if delim == 0 {
+			var err error
+			if delim, err = sniff(br); err != nil {
+				return Result{}, sourceErr(source, err)
+			}
+		}
+		cr := csv.NewReader(br)
+		cr.Comma = delim
+		// The record length is checked against the header in rows() rather than by
+		// encoding/csv, so that a row of the wrong width can be reported and skipped
+		// instead of ending the read.
+		cr.FieldsPerRecord = -1
+		// The record slice is reused between rows; nothing here keeps one past the
+		// row it belongs to, and the sample is copied before it is held (§8.4).
+		cr.ReuseRecord = true
+		src = csvSource{cr: cr}
 	}
-	cr := csv.NewReader(br)
-	cr.Comma = delim
-	// The record length is checked against the header in rows() rather than by
-	// encoding/csv, so that a row of the wrong width can be reported and skipped
-	// instead of ending the read.
-	cr.FieldsPerRecord = -1
-	// The record slice is reused between rows; nothing here keeps one past the
-	// row it belongs to, and the sample is copied before it is held (§8.4).
-	cr.ReuseRecord = true
-	head, headVs, err := readHeader(source, cr)
+
+	head, headVs, err := readHeader(source, src)
 	if err != nil {
 		return Result{}, sourceErr(source, err)
 	}
+	if setWidth != nil {
+		setWidth(len(head))
+	}
 	prov := alchemy.Provenance{Source: source, Chunk: -1, Producer: alchemy.ProducerTabular}
 	res := Result{Violations: headVs}
-	rd := &reader{cr: cr}
+	rd := &reader{src: src}
 
 	m := opts.Mapping
 	if m == nil {

@@ -10,6 +10,17 @@ import "context"
 // These interfaces are deliberately the smallest thing the pipeline needs. They
 // will grow when a stage needs something they cannot express, and not before.
 
+// JSONSchema describes the structured JSON shape requested from a language
+// model (OpenAI-compatible response_format type "json_schema").
+type JSONSchema struct {
+	// Name identifies the schema on the wire (e.g. "alchemy_extraction").
+	Name string
+	// Schema is the JSON Schema object describing the expected reply.
+	Schema map[string]any
+	// Strict requests strict schema adherence where the provider supports it.
+	Strict bool
+}
+
 // LLMRequest is one call to a language model.
 type LLMRequest struct {
 	// System is the instruction that frames the task; for extraction it carries
@@ -20,6 +31,9 @@ type LLMRequest struct {
 	// JSON asks the model to reply with JSON only. A provider that cannot
 	// enforce it should still set it in the prompt.
 	JSON bool
+	// JSONSchema optionally narrows a JSON reply to a declared JSON Schema.
+	// Providers that do not support json_schema may fall back to json_object.
+	JSONSchema *JSONSchema
 }
 
 // LLMResponse is what came back, plus what it cost.

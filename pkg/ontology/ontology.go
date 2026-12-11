@@ -51,12 +51,14 @@ type EntityType struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Attributes  []string `json:"attributes,omitempty"`
+	Examples    []string `json:"examples,omitempty"`
 }
 
 // RelationType is one edge type the ontology declares.
 type RelationType struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
+	Examples    []string `json:"examples,omitempty"`
 	From        []string `json:"from,omitempty"`
 	To          []string `json:"to,omitempty"`
 	// BothWays says this relation may run either way between one pair of
@@ -249,6 +251,11 @@ func (v Vocabulary) check(id string, p Part) error {
 		if _, dup := entities[fold(name)]; dup {
 			return fmt.Errorf("ontology %q: part %q declares entity type %q twice (names are matched case-insensitively, so two spellings of one name are one type)", id, p, name)
 		}
+		for _, ex := range e.Examples {
+			if strings.TrimSpace(ex) == "" {
+				return fmt.Errorf("ontology %q: part %q: entity type %q has a blank example", id, p, name)
+			}
+		}
 		entities[fold(name)] = struct{}{}
 	}
 	relations := make(map[string]struct{}, len(v.Relations))
@@ -259,6 +266,11 @@ func (v Vocabulary) check(id string, p Part) error {
 		}
 		if _, dup := relations[fold(name)]; dup {
 			return fmt.Errorf("ontology %q: part %q declares relation type %q twice (names are matched case-insensitively, so two spellings of one name are one type)", id, p, name)
+		}
+		for _, ex := range r.Examples {
+			if strings.TrimSpace(ex) == "" {
+				return fmt.Errorf("ontology %q: part %q: relation %q has a blank example", id, p, name)
+			}
 		}
 		relations[fold(name)] = struct{}{}
 		for _, end := range []struct {

@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
@@ -52,5 +54,104 @@ func TestNoEmbedderMeansNoVectorsRatherThanAFailure(t *testing.T) {
 	}
 	if len(res.Vectors) != 0 {
 		t.Errorf("want no vectors without an embedder, got %d", len(res.Vectors))
+	}
+}
+
+type errEmbedder struct {
+	name string
+	fn   func(ctx context.Context, texts []string) ([][]float32, error)
+}
+
+func (e *errEmbedder) Name() string { return e.name }
+func (e *errEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return e.fn(ctx, texts)
+}
+
+// An embedder outage must not discard a graph the LLM already extracted and
+// verified: the result keeps its entities, relations and chunks, records zero
+// vectors, and names every unvectored chunk in Unread with the reason.
+func TestEmbedFailurePreservesExtractedGraphAndReportsUnread(t *testing.T) {
+	baseline, err := Run(context.Background(), regionRequest(t, doc("eu.md", docEU)), nil)
+	if err != nil {
+		t.Fatalf("baseline Run: %v", err)
+	}
+	req := regionRequest(t, doc("eu.md", docEU))
+	req.Models.Embedder = &errEmbedder{
+		name: "down-embed",
+		fn: func(context.Context, []string) ([][]float32, error) {
+			return nil, errors.New("503 service unavailable")
+		},
+	}
+	res, err := Run(context.Background(), req, nil)
+	if err != nil {
+		t.Fatalf("Run failed on embedder outage, discarding the graph: %v", err)
+	}
+	if len(res.Entities) != len(baseline.Entities) || len(res.Relations) != len(baseline.Relations) {
+		t.Fatalf("graph was lost: got entities=%d relations=%d, want %d/%d",
+			len(res.Entities), len(res.Relations), len(baseline.Entities), len(baseline.Relations))
+	}
+	if len(res.Vectors) != 0 || res.Counts.Vectors != 0 {
+		t.Fatalf("want 0 vectors, got len=%d count=%d", len(res.Vectors), res.Counts.Vectors)
+	}
+	if len(res.Unread) != len(res.Chunks) {
+		t.Fatalf("unread = %d, want %d (one per unvectored chunk): %+v", len(res.Unread), len(res.Chunks), res.Unread)
+	}
+	if res.Counts.ChunksUnread != len(res.Unread) {
+		t.Fatalf("Counts.ChunksUnread = %d, len(Unread) = %d", res.Counts.ChunksUnread, len(res.Unread))
+	}
+	for _, u := range res.Unread {
+		if !strings.Contains(u.Reason, "503 service unavailable") {
+			t.Errorf("unread reason %q missing endpoint error", u.Reason)
+		}
+	}
+	sawEmbedBill := false
+	for _, mc := range res.ModelCalls {
+		if mc.Model == "down-embed" && mc.Stage == "embed" && mc.Calls > 0 {
+			sawEmbedBill = true
+		}
+	}
+	if !sawEmbedBill {
+		t.Errorf("embed failure omitted from ModelCalls: %+v", res.ModelCalls)
+	}
+}
+
+// A contract violation from the embedder (such as returning fewer vectors than
+// requested) also preserves the extracted graph and reports every chunk that
+// ended up without a vector.
+func TestEmbedContractFailurePreservesGraphAndReportsUnvectoredChunks(t *testing.T) {
+	req := regionRequest(t, doc("eu.md", docEU))
+	req.Models.Embedder = &errEmbedder{
+		name: "short-embed",
+		fn: func(context.Context, []string) ([][]float32, error) {
+			return [][]float32{}, nil
+		},
+	}
+	res, err := Run(context.Background(), req, nil)
+	if err != nil {
+		t.Fatalf("Run failed on embedder contract error: %v", err)
+	}
+	if len(res.Entities) == 0 {
+		t.Fatal("extracted entities were lost")
+	}
+	if len(res.Unread) != len(res.Chunks) {
+		t.Fatalf("unread = %d, want %d: %+v", len(res.Unread), len(res.Chunks), res.Unread)
+	}
+}
+
+// Caller cancellation during embedding still fails the run rather than
+// presenting an aborted job as complete.
+func TestEmbedCancellationStillFailsTheRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	req := regionRequest(t, doc("eu.md", docEU))
+	req.Models.Embedder = &errEmbedder{
+		name: "cancelling-embed",
+		fn: func(context.Context, []string) ([][]float32, error) {
+			cancel()
+			return nil, context.Canceled
+		},
+	}
+	_, err := Run(ctx, req, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run err = %v, want context.Canceled", err)
 	}
 }

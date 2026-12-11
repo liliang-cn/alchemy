@@ -17,13 +17,32 @@ type record struct {
 	line   int
 }
 
+// rowSource yields records from either a delimited stream (CSV/TSV) or an
+// OOXML worksheet (.xlsx).
+type rowSource interface {
+	readRow() (record, error)
+}
+
+type csvSource struct {
+	cr *csv.Reader
+}
+
+func (c csvSource) readRow() (record, error) {
+	fields, err := c.cr.Read()
+	if err != nil {
+		return record{}, err
+	}
+	line, _ := c.cr.FieldPos(0)
+	return record{fields: fields, line: line}, nil
+}
+
 // reader hands out records: the sampled ones first, then the rest of the
 // stream. The sample was already consumed to build the model's prompt, and
 // re-reading the source is not an option — it is an io.Reader, and §8.4 forbids
 // holding one whole.
 type reader struct {
 	pending []record
-	cr      *csv.Reader
+	src     rowSource
 }
 
 func (rd *reader) next() (record, error) {
@@ -32,12 +51,7 @@ func (rd *reader) next() (record, error) {
 		rd.pending = rd.pending[1:]
 		return rec, nil
 	}
-	fields, err := rd.cr.Read()
-	if err != nil {
-		return record{}, err
-	}
-	line, _ := rd.cr.FieldPos(0)
-	return record{fields: fields, line: line}, nil
+	return rd.src.readRow()
 }
 
 // rows streams the table one record at a time. Nothing accumulates here except

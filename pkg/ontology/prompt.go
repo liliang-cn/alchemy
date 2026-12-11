@@ -61,16 +61,7 @@ func (v Vocabulary) Prompt() string {
 
 	var b strings.Builder
 	b.WriteString("Use ONLY these entity types. Any other type is a violation:\n")
-	for _, e := range v.Entities {
-		fmt.Fprintf(&b, "  %s", e.Name)
-		if e.Description != "" {
-			fmt.Fprintf(&b, " - %s", e.Description)
-		}
-		if len(e.Attributes) > 0 {
-			fmt.Fprintf(&b, " (attributes: %s)", strings.Join(e.Attributes, ", "))
-		}
-		b.WriteString("\n")
-	}
+	v.writeEntities(&b)
 
 	b.WriteString(aliasNote)
 
@@ -80,16 +71,7 @@ func (v Vocabulary) Prompt() string {
 		// relation is extracted, stored, and only then returned as a
 		// violation for a person to fix by hand.
 		b.WriteString(relationHeader(v.Relations))
-		for _, r := range v.Relations {
-			fmt.Fprintf(&b, "  %s: %s -> %s", r.Name, promptEnd(r.From), promptEnd(r.To))
-			if r.BothWays {
-				b.WriteString(" (either direction)")
-			}
-			if r.Description != "" {
-				fmt.Fprintf(&b, " - %s", r.Description)
-			}
-			b.WriteString("\n")
-		}
+		v.writeRelations(&b)
 	} else {
 		// Saying nothing here would leave the model constrained on nodes and
 		// free on edges, which is the ungoverned half of the 74% graph. It is
@@ -215,6 +197,9 @@ func (v Vocabulary) writeEntities(b *strings.Builder) {
 		if len(e.Attributes) > 0 {
 			fmt.Fprintf(b, " (attributes: %s)", strings.Join(e.Attributes, ", "))
 		}
+		if len(e.Examples) > 0 {
+			fmt.Fprintf(b, " (examples: %s)", strings.Join(e.Examples, ", "))
+		}
 		b.WriteString("\n")
 	}
 }
@@ -242,6 +227,9 @@ func (v Vocabulary) writeRelations(b *strings.Builder) {
 		}
 		if r.Description != "" {
 			fmt.Fprintf(b, " - %s", r.Description)
+		}
+		if len(r.Examples) > 0 {
+			fmt.Fprintf(b, " (examples: %s)", strings.Join(r.Examples, ", "))
 		}
 		b.WriteString("\n")
 	}

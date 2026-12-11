@@ -23,9 +23,14 @@ type settings struct {
 	// the service and the gateway a convenience for a buyer with curl and for
 	// a browser, and a second listening port nobody asked for is a second
 	// thing to secure and to watch.
-	httpAddr  string
-	spool     string
-	store     string
+	httpAddr     string
+	spool        string
+	store        string
+	storeDSNFile string
+	storeSchema  string
+	// storeDSN is resolved by readStoreDSN and never populated from a flag or
+	// printed on the startup line: a DSN carries a database password.
+	storeDSN  string
 	tokenFile string
 	// rulesFile is the standing policy this process runs every job under
 	// (§5c's `always`, written by a person rather than produced by a queue).
@@ -125,10 +130,45 @@ func readRules(s settings) ([]review.Rule, error) {
 	return rules, nil
 }
 
-// storeMemory is the only job store that exists. §8.3 designs a Postgres one
-// for a cluster and defers it; naming it here would be a promise the binary
-// cannot keep.
-const storeMemory = "memory"
+// Supported job stores. Single-node deployments default to memory; a cluster
+// or durable deployment uses Postgres (§8.3), which also backs the shared
+// model-concurrency budget and extraction cache.
+const (
+	storeMemory   = "memory"
+	storePostgres = "postgres"
+
+	envStoreDSN     = "ALCHEMY_STORE_DSN"
+	envStoreDSNFile = "ALCHEMY_STORE_DSN_FILE"
+)
+
+var errNoStoreDSN = fmt.Errorf(
+	"alchemy: -store %s needs a Postgres DSN. Set %s, or point -store-dsn-file (%s) at a file containing one. "+
+		"There is deliberately no -store-dsn flag: a DSN carries a password, and a flag puts it in the process table",
+	storePostgres, envStoreDSN, envStoreDSNFile)
+
+// readStoreDSN resolves the Postgres connection string when -store is postgres.
+// It follows readToken's rule: a named file that cannot be read or is empty is
+// an error rather than a fallback to the environment.
+func readStoreDSN(s settings, getenv func(string) string) (string, error) {
+	if s.store != storePostgres {
+		return "", nil
+	}
+	if s.storeDSNFile != "" {
+		raw, err := os.ReadFile(s.storeDSNFile)
+		if err != nil {
+			return "", fmt.Errorf("alchemy: reading -store-dsn-file: %w", err)
+		}
+		dsn := strings.TrimSpace(string(raw))
+		if dsn == "" {
+			return "", fmt.Errorf("alchemy: -store-dsn-file %q is empty", s.storeDSNFile)
+		}
+		return dsn, nil
+	}
+	if dsn := strings.TrimSpace(getenv(envStoreDSN)); dsn != "" {
+		return dsn, nil
+	}
+	return "", errNoStoreDSN
+}
 
 // Defaults. The address is loopback rather than every interface because a
 // service whose authentication is one environment variable away from being
@@ -167,8 +207,10 @@ func parseFlags(args []string, getenv func(string) string, out io.Writer) (setti
 	fs.StringVar(&s.addr, "addr", envString(getenv, "ALCHEMY_ADDR", defaultAddr), "address to listen on")
 	fs.StringVar(&s.httpAddr, "http-addr", envString(getenv, "ALCHEMY_HTTP_ADDR", ""), "address the REST/JSON gateway listens on (empty: no gateway)")
 	fs.StringVar(&s.spool, "spool", getenv("ALCHEMY_SPOOL"), "directory uploaded sources are spooled to (empty: a temporary directory)")
-	fs.StringVar(&s.store, "store", envString(getenv, "ALCHEMY_STORE", storeMemory), "job store: only \"memory\" exists")
-	// Note what is missing: there is no -token. See readToken.
+	fs.StringVar(&s.store, "store", envString(getenv, "ALCHEMY_STORE", storeMemory), "job store: \"memory\" or \"postgres\"")
+	fs.StringVar(&s.storeDSNFile, "store-dsn-file", getenv(envStoreDSNFile), "file containing the Postgres DSN when -store=postgres")
+	fs.StringVar(&s.storeSchema, "store-schema", getenv("ALCHEMY_STORE_SCHEMA"), "Postgres schema for job tables when -store=postgres (empty: public)")
+	// Note what is missing: there is no -token and no -store-dsn. See readToken and readStoreDSN.
 	fs.StringVar(&s.tokenFile, "token-file", getenv(envTokenFile), "file containing the bearer token")
 	fs.StringVar(&s.rulesFile, "rules", envString(getenv, envRules, ""), "file holding the standing `always` rules every job runs under (empty: no policy)")
 
@@ -199,12 +241,14 @@ func parseFlags(args []string, getenv func(string) string, out io.Writer) (setti
 		return settings{}, err
 	}
 
-	if s.store != storeMemory {
+	switch s.store {
+	case storeMemory, storePostgres:
+	default:
 		// Refused rather than ignored: an operator who asked for a shared
 		// store and silently got a private one has a cluster whose nodes each
 		// believe they are alone, which is §8.1's failure arriving through a
 		// configuration file.
-		return settings{}, fmt.Errorf("alchemy: unknown -store %q; only %q exists (§8.3 designs a Postgres store for a cluster and defers it)", s.store, storeMemory)
+		return settings{}, fmt.Errorf("alchemy: unknown -store %q; want %q or %q", s.store, storeMemory, storePostgres)
 	}
 	return s, nil
 }

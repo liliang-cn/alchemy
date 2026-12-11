@@ -129,17 +129,18 @@ func TestAFlagBeatsTheEnvironment(t *testing.T) {
 	}
 }
 
-// In-memory is the only store there is (§8.3 designs Postgres and defers it).
-// Naming another one is refused rather than quietly ignored: an operator who
-// asked for a shared store and got a private one has a cluster whose nodes
-// each think they are alone.
+// Naming an unknown store is refused rather than quietly falling back to
+// memory: an operator who asked for a shared store and got a private one has a
+// cluster whose nodes each think they are alone.
 func TestAnUnknownStoreIsRefused(t *testing.T) {
-	_, err := parseFlags([]string{"-store", "postgres"}, env(nil), io.Discard)
+	_, err := parseFlags([]string{"-store", "redis"}, env(nil), io.Discard)
 	if err == nil {
 		t.Fatal("parseFlags accepted a store that does not exist")
 	}
-	if !strings.Contains(err.Error(), "memory") {
-		t.Fatalf("error %q does not say which store does exist", err)
+	for _, want := range []string{"memory", "postgres"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not say %q is supported", err, want)
+		}
 	}
 }
 
