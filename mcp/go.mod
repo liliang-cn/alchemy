@@ -16,8 +16,8 @@ replace github.com/liliang-cn/alchemy => ..
 replace github.com/liliang-cn/alchemy/connectors => ../connectors
 
 require (
-	github.com/liliang-cn/alchemy v0.8.0
-	github.com/liliang-cn/alchemy/connectors v0.8.0
+	github.com/liliang-cn/alchemy v0.9.0
+	github.com/liliang-cn/alchemy/connectors v0.9.0
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	google.golang.org/grpc v1.83.2
 )
