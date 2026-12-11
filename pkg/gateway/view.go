@@ -122,6 +122,12 @@ func Views() []View {
 			"(§7.3) — WatchJob, which is what the service is willing to say about a held job.",
 	}, {
 		Method: http.MethodGet,
+		Path:   ViewPrefix + "jobs/{job_id}/events",
+		Because: "WatchJob as Server-Sent Events, reachable by a browser EventSource with the session cookie. " +
+			"The page cannot send its HttpOnly cookie to /v1/jobs/{id}/events, so this proxy streams the same " +
+			"JobEvent messages in the same order for live pipeline progress, cost and conflict reporting.",
+	}, {
+		Method: http.MethodGet,
 		Path:   ViewPrefix + "jobs/{job_id}/findings",
 		Because: "ListFindings, reachable by a browser. It is a second spelling of a translated route rather than a " +
 			"new answer, and it exists because the cookie this view mints is scoped to this prefix and is " +
@@ -166,6 +172,7 @@ func viewRoutes(next http.Handler, v *viewer) http.Handler {
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}":            v.page,
 		http.MethodGet + " " + ViewPrefix + "assets/{file}":            v.assets,
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/graph":      v.graph,
+		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/events":     v.events,
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/findings":   v.findings,
 		http.MethodPost + " " + ViewPrefix + "jobs/{job_id}/decisions": v.decisions,
 		http.MethodPost + " " + ViewPrefix + "assertions":              v.assertions,

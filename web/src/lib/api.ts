@@ -218,11 +218,29 @@ export interface ModelSpec {
   options?: Record<string, string>
 }
 
+export interface ModelCall {
+  model: string
+  stage: string
+  calls: number
+  tokens?: number
+}
+
+export interface JobEvent {
+  at?: string
+  state?: JobState
+  stage?: string
+  counts?: Counts
+  conflict?: Conflict
+  model_calls?: number | string
+  model_calls_by_stage?: ModelCall[]
+  message?: string
+}
+
 export interface CreateJob {
   source_ids: string[]
   part?: string
   ontology?: string
-  models?: { llm?: ModelSpec }
+  models?: { llm?: ModelSpec; embedder?: ModelSpec }
   review?: { enabled: boolean; all_inferred?: boolean }
 }
 
@@ -266,6 +284,24 @@ export const api = {
   },
   create: (req: CreateJob) => call<Job>("/ui/jobs", json(req)),
   graph: (id: string) => call<Graph>(`/ui/jobs/${encodeURIComponent(id)}/graph`),
+  watchEvents: (id: string, onEvent: (ev: JobEvent) => void, onDone?: () => void) => {
+    const es = new EventSource(`/ui/jobs/${encodeURIComponent(id)}/events`, { withCredentials: true })
+    es.onmessage = (msg) => {
+      try {
+        onEvent(JSON.parse(msg.data) as JobEvent)
+      } catch {
+        // Ignore malformed frames
+      }
+    }
+    es.addEventListener("done", () => {
+      es.close()
+      onDone?.()
+    })
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED) onDone?.()
+    }
+    return () => es.close()
+  },
   findings: (id: string) => call<Findings>(`/ui/jobs/${encodeURIComponent(id)}/findings`),
   decide: (id: string, decisions: Decision[]) =>
     call<DecideResponse>(`/ui/jobs/${encodeURIComponent(id)}/decisions`, json({ decisions })),
@@ -284,7 +320,12 @@ function mediaType(f: File): string {
   if (n.endsWith(".md")) return "text/markdown"
   if (n.endsWith(".sql")) return "application/sql"
   if (n.endsWith(".csv")) return "text/csv"
+  if (n.endsWith(".tsv")) return "text/tab-separated-values"
+  if (n.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  if (n.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   if (n.endsWith(".pdf")) return "application/pdf"
+  if (n.endsWith(".html") || n.endsWith(".htm")) return "text/html"
+  if (n.endsWith(".json")) return "application/json"
   return "text/plain"
 }
 

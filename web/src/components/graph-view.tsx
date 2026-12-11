@@ -1,6 +1,7 @@
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react"
 
+import type { GraphHandle } from "@/components/graph-view-3d"
 import type { Producer } from "@/lib/api"
 import type { GEdge, GNode, Model } from "@/lib/graph"
 import { cn } from "@/lib/utils"
@@ -20,17 +21,17 @@ export type Selection = { kind: "node" | "edge"; id: string } | null
 const tone = (p?: Producer) =>
   p === "PRODUCER_LLM_EXTRACT" ? "var(--guess)" : p === "PRODUCER_HUMAN" ? "var(--human)" : p ? "var(--read)" : "var(--muted-foreground)"
 
-export function GraphView({
-  model,
-  selection,
-  onSelect,
-  marks,
-}: {
-  model: Model
-  selection: Selection
-  onSelect: (s: Selection) => void
-  marks: Map<string, Mark>
-}) {
+export const GraphView = forwardRef<
+  GraphHandle,
+  {
+    model: Model
+    selection: Selection
+    onSelect: (s: Selection) => void
+    marks: Map<string, Mark>
+    activeTypes?: Set<string>
+    focusNeighbors?: boolean
+  }
+>(function GraphView({ model, selection, onSelect, marks, activeTypes, focusNeighbors }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 800, h: 600 })
   const [, setTick] = useState(0)
@@ -45,8 +46,6 @@ export function GraphView({
     return () => ro.disconnect()
   }, [])
 
-  // Where each node was last drawn, so a reload after a decision keeps the
-  // picture still rather than laying it out again.
   const pos = useRef(new Map<string, { x: number; y: number }>())
 
   const sim = useMemo(() => {
@@ -67,6 +66,56 @@ export function GraphView({
     return { s, nodes, links, known }
   }, [model])
 
+  const neighborSet = useMemo(() => {
+    if (!selection) return null
+    const set = new Set<string>()
+    if (selection.kind === "node") {
+      set.add(selection.id)
+      for (const e of model.edges) {
+        if (e.from === selection.id) set.add(e.to)
+        if (e.to === selection.id) set.add(e.from)
+      }
+    } else {
+      const edge = model.edges.find((e) => e.id === selection.id)
+      if (edge) {
+        set.add(edge.from)
+        set.add(edge.to)
+      }
+    }
+    return set
+  }, [model.edges, selection])
+
+  const fitView = () => {
+    if (!sim.nodes.length) return
+    const xs = sim.nodes.map((n) => n.x ?? 0)
+    const ys = sim.nodes.map((n) => n.y ?? 0)
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+    const k = Math.min(1.4, (size.w - 160) / Math.max(1, x1 - x0), (size.h - 120) / Math.max(1, y1 - y0))
+    setView({ k, x: size.w / 2 - ((x0 + x1) / 2) * k, y: size.h / 2 - ((y0 + y1) / 2) * k })
+  }
+
+  const focusNode = (id: string) => {
+    const n = sim.nodes.find((x) => x.id === id)
+    if (!n) return
+    const k = Math.max(1.15, view.k)
+    setView({ k, x: size.w / 2 - (n.x ?? 0) * k, y: size.h / 2 - (n.y ?? 0) * k })
+  }
+
+  useImperativeHandle(ref, () => ({
+    fit: fitView,
+    zoomIn: () =>
+      setView((v) => {
+        const k = Math.min(4, v.k * 1.25)
+        return { k, x: size.w / 2 - ((size.w / 2 - v.x) / v.k) * k, y: size.h / 2 - ((size.h / 2 - v.y) / v.k) * k }
+      }),
+    zoomOut: () =>
+      setView((v) => {
+        const k = Math.max(0.2, v.k * 0.8)
+        return { k, x: size.w / 2 - ((size.w / 2 - v.x) / v.k) * k, y: size.h / 2 - ((size.h / 2 - v.y) / v.k) * k }
+      }),
+    focusNode,
+  }))
+
   useEffect(() => {
     sim.s.on("tick", () => {
       for (const n of sim.nodes) pos.current.set(n.id, { x: n.x ?? 0, y: n.y ?? 0 })
@@ -78,14 +127,9 @@ export function GraphView({
     }
   }, [sim])
 
-  // Fit the settled layout into the box whenever the graph changes.
   useEffect(() => {
     if (!sim.nodes.length || sim.known) return
-    const xs = sim.nodes.map((n) => n.x ?? 0)
-    const ys = sim.nodes.map((n) => n.y ?? 0)
-    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-    const k = Math.min(1.4, (size.w - 160) / Math.max(1, x1 - x0), (size.h - 120) / Math.max(1, y1 - y0))
-    setView({ k, x: size.w / 2 - ((x0 + x1) / 2) * k, y: size.h / 2 - ((y0 + y1) / 2) * k })
+    fitView()
   }, [sim, size.w, size.h])
 
   const toWorld = (cx: number, cy: number) => {
@@ -125,6 +169,11 @@ export function GraphView({
   }
 
   const selected = (kind: "node" | "edge", id: string) => selection?.kind === kind && selection.id === id
+  const typeFilterOn = !!activeTypes && activeTypes.size > 0
+  const nodeDimmed = (n: GNode) =>
+    marks.get(n.id) === "rejected" ||
+    (typeFilterOn && !activeTypes.has(n.type || "untyped")) ||
+    (!!focusNeighbors && !!neighborSet && !neighborSet.has(n.id))
 
   return (
     <div
@@ -165,11 +214,15 @@ export function GraphView({
             const y2 = (b.y ?? 0) - (dy / len) * (r + 3)
             const sel = selected("edge", l.edge.id)
             const mark = marks.get(l.edge.id)
+            const dimmed =
+              mark === "rejected" ||
+              (focusNeighbors && neighborSet && !(neighborSet.has(l.edge.from) && neighborSet.has(l.edge.to))) ||
+              (typeFilterOn && (!activeTypes.has(a.node.type || "untyped") || !activeTypes.has(b.node.type || "untyped")))
             return (
               <g
                 key={l.edge.id}
                 className="cursor-pointer"
-                opacity={mark === "rejected" ? 0.3 : 1}
+                opacity={dimmed ? 0.18 : 1}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onSelect({ kind: "edge", id: l.edge.id })}
               >
@@ -201,12 +254,13 @@ export function GraphView({
             const sel = selected("node", n.id)
             const mark = marks.get(n.id)
             const c = tone(n.node.producer)
+            const dimmed = nodeDimmed(n.node)
             return (
               <g
                 key={n.id}
                 transform={`translate(${n.x ?? 0},${n.y ?? 0})`}
                 className="cursor-pointer"
-                opacity={mark === "rejected" ? 0.35 : 1}
+                opacity={dimmed ? 0.2 : 1}
                 onPointerDown={(e) => {
                   e.stopPropagation()
                   drag.current = { mode: "node", sx: e.clientX, sy: e.clientY, vx: 0, vy: 0, node: n }
@@ -244,4 +298,4 @@ export function GraphView({
       </svg>
     </div>
   )
-}
+})

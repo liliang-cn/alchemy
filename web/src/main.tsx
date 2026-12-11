@@ -7,7 +7,6 @@ import { Toaster } from "sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Unauthorized } from "@/lib/api"
 import { Home } from "@/pages/home"
-import { JobPage } from "@/pages/job"
 import { SignIn } from "@/pages/sign-in"
 
 function route() {
@@ -40,7 +39,7 @@ function App() {
   }
   const { job } = route()
   const onAuth = () => setSignedOut(true)
-  return job ? <JobPage key={epoch} id={job} onAuth={onAuth} /> : <Home key={epoch} onAuth={onAuth} />
+  return <Home key={epoch} initialJobId={job} onAuth={onAuth} />
 }
 
 createRoot(document.getElementById("root")!).render(
