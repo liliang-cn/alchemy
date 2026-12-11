@@ -16,8 +16,8 @@ replace github.com/liliang-cn/alchemy => ..
 replace github.com/liliang-cn/alchemy/connectors => ../connectors
 
 require (
-	github.com/liliang-cn/alchemy v0.7.8
-	github.com/liliang-cn/alchemy/connectors v0.7.8
+	github.com/liliang-cn/alchemy v0.8.0
+	github.com/liliang-cn/alchemy/connectors v0.8.0
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	google.golang.org/grpc v1.83.2
 )
@@ -32,7 +32,7 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/pgx/v5 v5.10.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
-	github.com/liliang-cn/cortexdb/v2 v2.179.0 // indirect
+	github.com/liliang-cn/cortexdb/v2 v2.183.0 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/neo4j/neo4j-go-driver/v5 v5.28.4 // indirect
