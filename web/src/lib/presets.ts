@@ -143,6 +143,47 @@ export interface SampleSpec {
 
 export const QUICK_SAMPLES: SampleSpec[] = [
   {
+    id: "platform-json",
+    label: "platform.json",
+    filename: "platform_topology.json",
+    kind: "SOURCE_KIND_GRAPH",
+    instantRun: true,
+    content: JSON.stringify(
+      {
+        nodes: [
+          { id: "org:northstar", type: "Organization", name: "Northstar Labs", summary: "Northstar Labs operates distributed AI infrastructure across EU and US regions." },
+          { id: "team:core", type: "Team", name: "Core Storage", summary: "Core Storage owns CortexDB, indexing pipelines, and replication." },
+          { id: "team:graph", type: "Team", name: "Knowledge Graph", summary: "Knowledge Graph builds Alchemy extraction and verification services." },
+          { id: "person:alice", type: "Person", name: "Alice Chen", summary: "Alice Chen is Principal Architect leading the Core Storage team." },
+          { id: "person:bob", type: "Person", name: "Bob Lindqvist", summary: "Bob Lindqvist leads Alchemy and knowledge verification." },
+          { id: "person:clara", type: "Person", name: "Clara Novak", summary: "Clara Novak operates production clusters eu-west-1 and us-east-1." },
+          { id: "svc:alchemy", type: "Service", name: "alchemy-svc", summary: "Stateless gRPC and REST extraction pipeline for prose, DDL, CSV, DOCX, and XLSX." },
+          { id: "svc:cortexdb", type: "Service", name: "cortexdb-grpc", summary: "Local-first vector, graph, and RDF memory engine with WAL replication." },
+          { id: "svc:gateway", type: "Service", name: "edge-gateway", summary: "Terminates TLS, enforces bearer tokens, and proxies gRPC and SSE streams." },
+          { id: "cluster:eu", type: "Cluster", name: "k3s-eu-west-1", summary: "Primary European production k3s cluster running 6 bare-metal nodes." },
+          { id: "db:pg-jobs", type: "Database", name: "postgres-jobs", summary: "Shared Postgres 17 backing alchemy job leases, model budgets, and extraction cache." },
+          { id: "db:cortex-main", type: "Database", name: "cortex-brain.db", summary: "Primary SQLite+HNSW brain storing verified entities, provenance, and chunks." },
+        ],
+        edges: [
+          { from: "team:core", to: "org:northstar", type: "PART_OF" },
+          { from: "team:graph", to: "org:northstar", type: "PART_OF" },
+          { from: "person:alice", to: "team:core", type: "LEADS" },
+          { from: "person:bob", to: "team:graph", type: "LEADS" },
+          { from: "person:alice", to: "svc:cortexdb", type: "OWNS" },
+          { from: "person:bob", to: "svc:alchemy", type: "OWNS" },
+          { from: "svc:gateway", to: "svc:alchemy", type: "ROUTES_TO" },
+          { from: "svc:alchemy", to: "db:pg-jobs", type: "STORES_IN" },
+          { from: "svc:cortexdb", to: "db:cortex-main", type: "STORES_IN" },
+          { from: "svc:alchemy", to: "cluster:eu", type: "RUNS_ON" },
+          { from: "svc:cortexdb", to: "cluster:eu", type: "RUNS_ON" },
+          { from: "person:clara", to: "cluster:eu", type: "OPERATES" },
+        ],
+      },
+      null,
+      2,
+    ),
+  },
+  {
     id: "shop-sql",
     label: "shop.sql",
     filename: "shop.sql",

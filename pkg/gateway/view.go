@@ -142,6 +142,16 @@ func Views() []View {
 			"REVIEW_VERB_REJECT takes a record out before the graph is delivered. It adds nothing to the RPC — " +
 			"the verb, the signature and the queue are all pkg/service's to judge.",
 	}, {
+		Method: http.MethodGet,
+		Path:   ViewPrefix + "diff",
+		Because: "Compares two finished jobs by streaming both results and returning added, removed and changed " +
+			"entities and relations for the browser Compare view.",
+	}, {
+		Method: http.MethodPost,
+		Path:   ViewPrefix + "ontology/extend",
+		Because: "Promotes accepted vocabulary proposals into a new versioned ontology document via " +
+			"ontology.Ontology.Extend so a reviewer can evolve the ontology directly in the UI.",
+	}, {
 		Method: http.MethodPost,
 		Path:   ViewPrefix + "assertions",
 		Because: "Assert, reachable by a browser, for the same cookie reason. It is how the view adds a fact, and " +
@@ -175,6 +185,8 @@ func viewRoutes(next http.Handler, v *viewer) http.Handler {
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/events":     v.events,
 		http.MethodGet + " " + ViewPrefix + "jobs/{job_id}/findings":   v.findings,
 		http.MethodPost + " " + ViewPrefix + "jobs/{job_id}/decisions": v.decisions,
+		http.MethodGet + " " + ViewPrefix + "diff":                     v.diff,
+		http.MethodPost + " " + ViewPrefix + "ontology/extend":         v.extendOntology,
 		http.MethodPost + " " + ViewPrefix + "assertions":              v.assertions,
 	}
 	for _, view := range Views() {

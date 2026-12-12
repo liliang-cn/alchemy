@@ -98,7 +98,7 @@ export function WelcomeStage({
             </Button>
             <Button variant="outline" onClick={onRunDemo} disabled={demoBusy} className="h-9 gap-1.5 bg-card px-4 text-xs font-medium">
               {demoBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-[var(--read)]" />}
-              Run shop.sql
+              Try 3D demo
             </Button>
           </div>
         </div>

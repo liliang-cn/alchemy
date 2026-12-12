@@ -22,6 +22,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/liliang-cn/alchemy/pkg/agenttool"
+	"github.com/liliang-cn/alchemy/pkg/alchemy"
 	"github.com/liliang-cn/alchemy/pkg/recall"
 )
 
@@ -65,7 +66,32 @@ func Serve(r recall.Reader, load string) (*sdk.Server, *agenttool.Graph) {
 			},
 		}, handler(t))
 	}
+	s.AddPrompt(&sdk.Prompt{
+		Name:        "alchemy_grounding_rules",
+		Title:       "Alchemy Grounding & Citation Rules",
+		Description: "Rules for answering strictly from graph tools with [source#chunk] citations, stated vs inferred provenance, and open-question checks.",
+	}, func(_ context.Context, _ *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {
+		return &sdk.GetPromptResult{
+			Description: "Grounding rules for querying an Alchemy knowledge graph.",
+			Messages: []*sdk.PromptMessage{
+				{Role: "user", Content: &sdk.TextContent{Text: agenttool.Prompt}},
+			},
+		}, nil
+	})
 	return s, g
+}
+
+// ServeResult builds an MCP server directly over an in-memory alchemy.Result
+// with no external graph store.
+func ServeResult(res alchemy.Result, load string) (*sdk.Server, *agenttool.Graph) {
+	if load == "" {
+		if res.Job != "" {
+			load = res.Job
+		} else {
+			load = "local"
+		}
+	}
+	return Serve(recall.FromResult(load, res), load)
 }
 
 // handler adapts one agenttool.Tool to MCP's calling convention.

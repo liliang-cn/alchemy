@@ -5,9 +5,11 @@ import {
   Box,
   Crosshair,
   Download,
+  GitCompareArrows,
   Maximize2,
   Network,
   Search,
+  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
@@ -15,9 +17,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { AgentConnectDialog } from "@/components/agent-connect"
 import { GraphView, type Mark, type Selection } from "@/components/graph-view"
 import { GraphView3D, type GraphHandle } from "@/components/graph-view-3d"
 import { LiveTimeline } from "@/components/live-timeline"
+import { ProposalsPanel } from "@/components/proposals-panel"
 import { AssertDialog, RecordPanel } from "@/components/record-panel"
 import { ReviewPanel } from "@/components/review-panel"
 import { Shell } from "@/components/shell"
@@ -37,10 +41,14 @@ export function JobDetailView({
   id,
   onAuth,
   onJobUpdated,
+  onCompare,
+  onUseOntology,
 }: {
   id: string
   onAuth: () => void
   onJobUpdated?: () => void
+  onCompare?: (jobId: string) => void
+  onUseOntology?: (nextOntology: string) => void
 }) {
   const [graph, setGraph] = useState<Graph | null>(null)
   const [findings, setFindings] = useState<Findings | null>(null)
@@ -48,7 +56,7 @@ export function JobDetailView({
   const [err, setErr] = useState("")
   const [selection, setSelection] = useState<Selection>(null)
   const [itemId, setItemId] = useState<string | null>(null)
-  const [tab, setTab] = useState<"review" | "record" | "live">("review")
+  const [tab, setTab] = useState<"review" | "record" | "proposals" | "live">("review")
   const [viewMode, setViewMode] = useState<"3d" | "2d">(() => (localStorage.getItem("alchemy.viewMode") === "2d" ? "2d" : "3d"))
   const [focusNeighbors, setFocusNeighbors] = useState(false)
   const [activeTypes, setActiveTypes] = useState<Set<string>>(() => new Set())
@@ -77,6 +85,23 @@ export function JobDetailView({
   useEffect(() => {
     localStorage.setItem("alchemy.viewMode", viewMode)
   }, [viewMode])
+
+  // Keyboard shortcuts when focus is outside form inputs: Esc clears selection, 3/2 switches 3D/2D.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return
+      if (e.key === "Escape") {
+        setSelection(null)
+      } else if (e.key === "3" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        setViewMode("3d")
+      } else if (e.key === "2" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        setViewMode("2d")
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
 
   const load = useCallback(async () => {
     window.clearTimeout(timer.current)
@@ -247,8 +272,9 @@ export function JobDetailView({
   const stage = latestEvent?.stage || graph?.job.stage
   const running = !graph || state === "JOB_STATE_PENDING" || state === "JOB_STATE_RUNNING"
   const counts = graph?.result.counts ?? latestEvent?.counts
+  const proposals = graph?.result.proposals ?? []
 
-  const effectiveTab = items.length === 0 && tab === "review" ? "record" : tab
+  const effectiveTab = items.length === 0 && tab === "review" ? "record" : proposals.length === 0 && tab === "proposals" ? "record" : tab
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -259,6 +285,13 @@ export function JobDetailView({
           {state && <StateBadge state={state} stage={stage} />}
         </div>
         <div className="flex items-center gap-1.5">
+          {graph && !running && state === "JOB_STATE_SUCCEEDED" && <AgentConnectDialog jobId={id} />}
+          {graph && !running && onCompare && state === "JOB_STATE_SUCCEEDED" && (
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => onCompare(id)}>
+              <GitCompareArrows className="size-3.5" />
+              Compare
+            </Button>
+          )}
           {graph && !running && (
             <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={exportJSON}>
               <Download className="size-3.5" />
@@ -459,7 +492,7 @@ export function JobDetailView({
         {/* Right inspector / review / live panel */}
         <aside className="flex w-full shrink-0 flex-col border-t bg-card xl:h-full xl:w-[390px] xl:border-t-0 xl:border-l">
           <div className="border-b px-4 pt-3">
-            <Tabs value={effectiveTab} onValueChange={(v) => setTab(v as "review" | "record" | "live")}>
+            <Tabs value={effectiveTab} onValueChange={(v) => setTab(v as "review" | "record" | "proposals" | "live")}>
               <TabsList className="mb-3 w-full">
                 {items.length > 0 && (
                   <TabsTrigger value="review">
@@ -472,6 +505,13 @@ export function JobDetailView({
                   </TabsTrigger>
                 )}
                 <TabsTrigger value="record">{rec ? "Record" : "Index"}</TabsTrigger>
+                {proposals.length > 0 && (
+                  <TabsTrigger value="proposals" className="gap-1">
+                    <Sparkles className="size-3" />
+                    Proposals
+                    <span className="rounded-full bg-[var(--read)]/15 px-1.5 font-mono text-[10px] text-[var(--read)]">{proposals.length}</span>
+                  </TabsTrigger>
+                )}
                 <TabsTrigger value="live" className="gap-1">
                   <Activity className="size-3" />
                   Live
@@ -483,6 +523,8 @@ export function JobDetailView({
 
           {effectiveTab === "live" ? (
             <LiveTimeline events={events} state={state} stage={stage} compact />
+          ) : effectiveTab === "proposals" && proposals.length > 0 ? (
+            <ProposalsPanel proposals={proposals} onAuth={onAuth} onUseOntology={onUseOntology} />
           ) : effectiveTab === "review" && items.length > 0 ? (
             <ReviewPanel conflicts={graph?.result.conflicts ?? []} items={items} current={current} onPick={pick} onDecide={decide} names={names} terms={terms} />
           ) : rec ? (

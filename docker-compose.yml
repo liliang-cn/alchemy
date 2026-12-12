@@ -1,0 +1,32 @@
+services:
+  alchemy:
+    build: .
+    ports:
+      - "47431:7431"
+      - "47432:7432"
+    environment:
+      ALCHEMY_ADDR: "0.0.0.0:7431"
+      ALCHEMY_HTTP_ADDR: "0.0.0.0:7432"
+      # Replace with your own token in production or mount a file via ALCHEMY_TOKEN_FILE.
+      ALCHEMY_TOKEN: "${ALCHEMY_TOKEN:-alchemy-local-dev-token}"
+      ALCHEMY_STORE: "${ALCHEMY_STORE:-memory}"
+      ALCHEMY_STORE_DSN: "${ALCHEMY_STORE_DSN:-}"
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: alchemy
+      POSTGRES_USER: alchemy
+      POSTGRES_PASSWORD: "${ALCHEMY_PG_PASSWORD:-alchemy-local-dev}"
+    volumes:
+      - alchemy_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alchemy -d alchemy"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  alchemy_pg_data:

@@ -9,8 +9,8 @@ checks; it does not store. The graph comes back as JSON, and the connectors
 write it into a store you already run.
 
 ```
-files ──► alchemy ──► JSON graph ──► neo4j · pgvector · qdrant · cortexdb · dgraph · rdf ──► alchemy-mcp ──► any MCP client
-          (extract,                   (connectors/)                                            (eight read tools)
+files ──► alchemy ──► JSON graph ──► neo4j · pgvector · qdrant · cortexdb · dgraph · rdf ──► alchemy-mcp / agent-go
+          (extract,                   (connectors/)                                            (8 read tools)
            verify, review)
 ```
 
@@ -18,10 +18,10 @@ files ──► alchemy ──► JSON graph ──► neo4j · pgvector · qdra
 
 | `kind` | Examples | How it is read |
 |---|---|---|
-| `SOURCE_KIND_DDL` | `CREATE TABLE` scripts | parsed, no model |
-| `SOURCE_KIND_TABULAR` | CSV | header-and-rows mapping |
-| `SOURCE_KIND_GRAPH` | an existing graph | imported as stated |
-| `SOURCE_KIND_DOCUMENT` | Markdown, text, HTML, PDF | LLM extraction under an ontology; scanned pages need an OCR model or are reported unread |
+| `SOURCE_KIND_DDL` | `CREATE TABLE` SQL scripts | deterministic parser, no model |
+| `SOURCE_KIND_TABULAR` | CSV, TSV, Excel (`.xlsx`, named sheet or first sheet) | header-and-rows mapping |
+| `SOURCE_KIND_GRAPH` | an existing graph JSON | imported as stated |
+| `SOURCE_KIND_DOCUMENT` | Markdown, text, HTML, PDF, Word (`.docx`) | LLM extraction under an ontology + JSON Schema; scanned PDFs / image-only `.docx` use OCR or are reported unread |
 
 Every result carries the numbers needed to distrust it: deterministic vs
 inferred edges, ontology violations, chunks that produced nothing, guessed
@@ -31,21 +31,60 @@ mappings, model calls and tokens. Two sources that disagree stop the job at
 ## The pipeline
 
 ```
-upload ─► job ─► extract ─► verify ─► review ─► result ─► alchemy-load ─► store ─► alchemy-mcp
-                                        │                                  (cortexdb, neo4j, …)
-                                        └─ /ui: each record beside the passage it came from
+upload ─► job ─► extract ─► verify ─► review ─► embed (optional) ─► result ─► alchemy-load ─► store ─► agent / MCP
+                                        │                                                      (cortexdb, neo4j, …)
+                                        └─ /ui: 3D/2D LiveView, SSE timeline, provenance & review queue
 ```
 
 ## Run it
 
+### Zero-server CLI (`alchemy run` & `alchemy diff`)
+
+Compile local files straight into a verifiable JSON graph with no daemon, token, or database:
+
 ```sh
 go build ./cmd/alchemy
+
+# Deterministic DDL or graph JSON (no LLM needed)
+./alchemy run shop.sql -out graph.json
+
+# Document extraction with an OpenAI-compatible model (e.g. Ollama)
+./alchemy run docs/arch.md -ontology team.json \
+  -llm-model qwen3.5:9b-mlx -llm-endpoint http://127.0.0.1:11434/v1 -out arch.json
+
+# Diff two compiled graphs (entity additions/removals/attribute changes & relation changes)
+./alchemy diff arch-v1.json arch-v2.json
+./alchemy diff -json arch-v1.json arch-v2.json
+```
+
+### Single node server (in-memory)
+
+```sh
 head -c 24 /dev/urandom | base64 > token && chmod 600 token
 ./alchemy -addr 127.0.0.1:7431 -http-addr 127.0.0.1:7432 -token-file token
 ```
 
-gRPC listens on `-addr`, the REST gateway and the browser view on `-http-addr`.
-Jobs live in memory and expire after an hour.
+gRPC listens on `-addr`, the REST gateway and the browser workbench on `-http-addr` (`./alchemy serve …` is an equivalent alias).
+In-memory jobs expire after an hour.
+
+### Docker / Compose
+
+```sh
+docker compose up --build                    # UI on http://127.0.0.1:47432/ui/
+docker compose --profile postgres up --build # durable Postgres-backed cluster
+```
+
+### Durable / multi-node cluster (Postgres)
+
+Pass `-store postgres` with a DSN from `ALCHEMY_STORE_DSN` or `-store-dsn-file`
+(`ALCHEMY_STORE_DSN_FILE`). A single shared `pgxpool` backs job leases,
+cluster-wide model concurrency budgets and the content-addressed extraction cache:
+
+```sh
+ALCHEMY_STORE_DSN='postgres://user:pass@host:5432/alchemy' \
+  ./alchemy -addr 0.0.0.0:7431 -http-addr 0.0.0.0:7432 \
+    -token-file token -store postgres -store-schema alchemy
+```
 
 ### No model: a schema
 
@@ -81,16 +120,15 @@ OpenAI-compatible endpoint works, including a local Ollama:
       "name": "qwen3.5:9b-mlx",
       "endpoint": "http://127.0.0.1:11434/v1",
       "api_key": "ollama",
-      "options": {"temperature": "0", "timeout": "300s"}
+      "options": {"temperature": "0", "timeout": "300s", "response_format": "auto"}
     }
   }
 }
 ```
 
-`models.embedder` (vectors for chunks) and `models.ocr` (scanned pages) are
-optional. `chunking` takes a strategy (`fixed`, `sentence`, `paragraph`,
-`heading`, `semantic`, `whole`), a size and an overlap; empty means heading,
-then paragraph, then fixed.
+- **Structured output (`response_format`)**: defaults to `"auto"`, which sends a dynamic `json_schema` derived from the ontology and falls back automatically to `json_object` if an older endpoint rejects `json_schema` with HTTP 400. Set `"json_schema"` or `"json_object"` to force one mode.
+- **Optional models**: `models.embedder` (chunk vectors) and `models.ocr` (scanned PDF pages / image-only `.docx`) are optional. If an embedder fails after extraction, the extracted graph is still preserved and unvectored chunks are named in `Result.Unread`.
+- **Chunking**: `chunking` takes a strategy (`fixed`, `sentence`, `paragraph`, `heading`, `semantic`, `whole`), a size and an overlap; empty means `heading -> paragraph -> fixed`. Only `semantic` requires `models.embedder`.
 
 ### The ontology
 
@@ -100,12 +138,12 @@ then paragraph, then fixed.
   "parts": {
     "prose": {
       "entities": [
-        {"name": "Person"},
-        {"name": "Project", "attributes": ["language"]},
-        {"name": "Organization"}
+        {"name": "Person", "description": "Team member", "attributes": ["role"], "examples": ["Alice", "Bob"]},
+        {"name": "Project", "attributes": ["language"], "examples": ["Ravel"]},
+        {"name": "Organization", "examples": ["Northstar Labs"]}
       ],
       "relations": [
-        {"name": "LEADS",      "from": ["Person"],  "to": ["Project"]},
+        {"name": "LEADS",      "from": ["Person"],  "to": ["Project"], "examples": ["Alice LEADS Ravel"]},
         {"name": "WORKS_AT",   "from": ["Person"],  "to": ["Organization"], "at_most_one_out": true},
         {"name": "DEPENDS_ON", "from": ["Project"], "to": ["Project"]}
       ]
@@ -116,60 +154,50 @@ then paragraph, then fixed.
 
 - `id` must be `name@version`; it is stamped on every record it checked.
 - Part names are fixed: `prose` (documents, the default), `schema` (DDL),
-  `tabular` (CSV), `code` (source). A job names one part and is extracted and
+  `tabular` (CSV/XLSX), `code` (source). A job names one part and is extracted and
   checked against that vocabulary only.
-- Relations may also declare `both_ways` and `at_most_one_in`.
+- Entity and relation types support optional `description` and `examples` (rendered into extraction prompts).
+- Relations may declare `both_ways`, `at_most_one_in` and `at_most_one_out`.
 
-### Look at it
+### Web UI (LiveView Workbench)
 
-Open `http://127.0.0.1:7432/ui/` and sign in with the token. The home page
-lists the service's jobs with their state and open review items, and starts a
-new one: drop files, pick the kind, the model endpoint and the ontology, tick
-"Review every record", run. A model key typed there goes to that one job.
+Open `http://127.0.0.1:7432/ui/` and sign in with the token.
 
-A job's page draws the graph and shows, for any record, its provenance and the
-passage it was read from with the record's names highlighted. A held job's
-queue sits beside it: accept (`A`), reject (`R`), edit, `J`/`K` to move. On a
-delivered job, `Correct` states a corrected record that retires the old one,
-and `Assert` adds a fact no document states, stamped with who and when.
+- **Unified collapsible workbench**: a collapsible left sidebar (`⌘B` / `Ctrl+B`) holds `+ New job` (`N`) and `Diff` above the filterable Jobs list; the right pane switches seamlessly between the animated pipeline overview, the New Job composer, cross-job graph diff, and the selected job's live view.
+- **New job composer**: upload files or paste text directly, launch instant no-LLM demos (`Try 3D demo` / `platform.json`, `shop.sql`, `team.md`, `services.csv`), switch model presets (`Ollama`, `OpenAI`, `DeepSeek`), and edit vocabularies in a **Visual Ontology Builder** (`Team`, `Infra`, `Contract` presets) synced live with raw JSON.
+- **3D / 2D LiveView, Compare Diff & Ontology Proposals**:
+  - Toggle **3D** (`3`) daylight-first Three.js WebGL scene with camera focus flight and **2D** (`2`) views (`Esc` clears selection), filter by entity type, isolate **1-hop** neighborhoods, find & focus nodes, and export results as JSON.
+  - **Compare Diff** (`/ui/diff?base=…&head=…`): diff any two succeeded jobs side-by-side — added/removed entities, field-level `before → after` attribute changes, and added/removed relations — reachable from the sidebar `Diff` button or any job header's `Compare` button.
+  - **Proposals promotion** (`/ui/ontology/extend`): when extraction surfaces undeclared entity or relation types, select proposals in the `Proposals` tab to generate `ontology@v+1` and jump straight into `+ New job` with the extended ontology prefilled.
+  - Running jobs stream live pipeline stages (`read -> extract -> verify -> review -> embed`), model calls, token counts and conflicts over SSE (`/ui/jobs/{id}/events`), viewable anytime in the `Live` tab.
+  - Held jobs present the review queue beside the graph with passage highlights (`A` accept, `R` reject, edit, `J`/`K` navigate), plus `Correct` and `Assert` on finished jobs.
 
-The view is a React app in `web/`, built into `web/dist` and embedded in the
-binary, so nothing is fetched at run time. After changing `web/src`:
+The UI is a React + Three.js app in `web/`, built into `web/dist` and embedded
+in the Go binary (fully offline, zero CDN requests). After changing `web/src`:
 
 ```sh
-make web                                    # pnpm install + build into web/dist
-cd web && ALCHEMY_HTTP=http://127.0.0.1:7432 pnpm dev   # live reload on :43529
+make web                                               # pnpm install + build into web/dist
+cd web && ALCHEMY_HTTP=http://127.0.0.1:7432 pnpm dev  # live reload
 ```
 
-### Review
+### Review and assertions
 
-By default only what something flagged reaches a person: conflicts, ontology
-violations, guessed mappings, possible duplicates, and records the model
-itself scored below `review.min_confidence`. A clean run reaches nobody.
-
-To sign off every line, as a controlled document needs, turn on `all_inferred`:
+By default only flagged items reach a person: conflicts, ontology violations,
+guessed mappings, possible duplicates, and records below `review.min_confidence`.
+To require sign-off on every inferred record, set:
 
 ```json
 "review": {"enabled": true, "all_inferred": true}
 ```
-
-Every model-inferred record is queued as `unchecked` and the job is held until
-each one is accepted, rejected or edited. Records a schema, a table or a
-person stated pass straight through. Each queue item carries the source
-passage, so the reviewer compares the record with what the document said:
-in `/ui`, or through the API below. Accepted records carry the reviewer in
-`provenance.reviewed_by`; rejected ones are not delivered.
-
-### Review and assertions
 
 | Call | REST |
 |---|---|
 | open questions of a job | `GET /v1/jobs/{id}/findings` |
 | decide one | `POST /v1/jobs/{id}/decisions` |
 | state a fact | `POST /v1/assertions` |
-| progress and cost as a stream | `GET /v1/jobs/{id}/events` |
+| progress, cost & conflicts stream (JSONL or SSE) | `GET /v1/jobs/{id}/events` |
 
-The full service is `proto/alchemy/v1/alchemy.proto`.
+The full service definition is [proto/alchemy/v1/alchemy.proto](proto/alchemy/v1/alchemy.proto).
 
 ## Put it in a store
 
@@ -183,7 +211,7 @@ ALCHEMY_TOKEN_FILE=token ./alchemy-load -addr 127.0.0.1:7431 -job <job id> \
 
 `-wait 10m` waits for a running job. A job still held for review is refused,
 not loaded. Store credentials come from the same `ALCHEMY_MCP_*` variables
-alchemy-mcp reads.
+`alchemy-mcp` reads.
 
 From Go:
 
@@ -192,7 +220,7 @@ go get github.com/liliang-cn/alchemy/connectors
 ```
 
 ```go
-l, _ := neo4j.Open(ctx, uri, user, pass, neo4j.Options{RunID: "nightly-01"})
+l, _ := cortexdb.Open("graph.db", cortexdb.Options{})
 sink.Load(ctx, l, result, sink.Options{Load: "nightly-01"})
 
 var r recall.Reader = l                       // the same eight questions on every store
@@ -204,12 +232,30 @@ r.Find(ctx, "nightly-01", "ravel", 10)
 it the easiest way to carry a graph to another machine; `rdf` writes standard
 RDF that other graph tools read.
 
-## Give it to an agent
+## Give it to an agent or harness
+
+Every succeeded job in the Web UI also has an **`Agent`** button in the header with copy-pasteable MCP, CLI, and Harness snippets pre-filled with that job's ID.
+
+### 1. Via MCP (`alchemy-mcp` — stdio or Streamable HTTP, zero-DB or store-backed)
+
+`alchemy-mcp` exposes the eight read-only recall tools plus the `alchemy_grounding_rules` MCP prompt. It supports three source modes and two transports:
 
 ```sh
-go build -o alchemy-mcp ./mcp/cmd/alchemy-mcp
-claude mcp add --scope local alchemy /path/to/alchemy-mcp \
+cd mcp && go build -o ../alchemy-mcp ./cmd/alchemy-mcp
+
+# Zero-DB: serve a local compiled JSON graph directly
+claude mcp add --scope local alchemy -- /path/to/alchemy-mcp -file /path/to/graph.json
+
+# Zero-DB: serve a finished job from a live Alchemy server
+claude mcp add --scope local alchemy -e ALCHEMY_TOKEN_FILE=/path/to/token -- \
+  /path/to/alchemy-mcp -alchemy-http http://127.0.0.1:7432 -job <job-id>
+
+# Store-backed: serve from CortexDB / Neo4j / pgvector / Qdrant / Dgraph / RDF
+claude mcp add --scope local alchemy -- /path/to/alchemy-mcp \
   -store cortexdb -uri /path/to/graph.db -load nightly-01
+
+# Streamable HTTP transport (for LangGraph, OpenAI Agents SDK, CrewAI, n8n, containers)
+./alchemy-mcp -file graph.json -http 127.0.0.1:47320
 ```
 
 | Tool | Answers |
@@ -223,7 +269,48 @@ claude mcp add --scope local alchemy /path/to/alchemy-mcp \
 | `graph_cite` | the text a claim was extracted from |
 | `graph_open_questions` | identity questions nobody has answered |
 
-The tools do not depend on which LLM is asking.
+### 2. Via CLI / Shell Harness (`alchemy query` & `alchemy tools`)
+
+For CLI-first harnesses (Claude Code, Codex, Antigravity, SWE-agent, OpenHands, CI bots) or custom Python/TypeScript/Rust agent loops:
+
+```sh
+# Query a local JSON graph (or live job via -http http://127.0.0.1:7432 -job <id>)
+./alchemy query graph.json types
+./alchemy query graph.json find "gateway"
+./alchemy query graph.json claims "svc:gateway"
+./alchemy query graph.json open-questions
+
+# Forward raw LLM tool calls directly
+./alchemy query -file graph.json -args '{"id":"svc:gateway"}' graph_claims
+
+# Export OpenAI / Anthropic tool schemas + grounding system prompt
+./alchemy tools -format openai      # or -format anthropic / -format raw
+```
+
+### 3. Drop-in Agent Skill (`skills/alchemy/SKILL.md`)
+
+Install [skills/alchemy/SKILL.md](skills/alchemy/SKILL.md) into Claude Code, Antigravity, Cursor, Codex, or OpenClaw so agents automatically follow Alchemy's `run -> query -> diff` workflow and strict `[source#chunk]` / `stated vs inferred` citation rules.
+
+### 4. Python & Go Agent Harnesses
+
+- **Zero-dependency Python harness** ([examples/python-harness/agent.py](examples/python-harness/agent.py)): loads `alchemy tools -format openai` and runs a grounded tool-calling loop over any OpenAI-compatible endpoint:
+
+```sh
+python3 examples/python-harness/agent.py \
+  --alchemy ./alchemy --file graph.json \
+  --base-url http://127.0.0.1:11434/v1 --model qwen3.5:9b-mlx \
+  "Which services run on k3s-eu-west-1 and who owns them?"
+```
+
+- **Go `agent-go` + `CortexDB`** ([examples/kgagent/cmd/cortexagent](examples/kgagent/cmd/cortexagent/main.go)) or zero-DB `recall.FromResult` + `agenttool.Graph`:
+
+```sh
+cd examples/kgagent
+go run ./cmd/cortexagent \
+  -alchemy-addr 127.0.0.1:7431 -token-file ../../token \
+  -base-url http://127.0.0.1:11434/v1 -model qwen3.5:9b-mlx \
+  "If k3s-eu-west-1 goes down, which services, databases and owners are impacted?"
+```
 
 ## Write a connector
 
@@ -246,23 +333,21 @@ func TestReads(t *testing.T) {
 | `connectors/refusable` | the corpus no store may write |
 | `connectors/contributions` | the read-side fold every store must agree on |
 
-Every case in both suites is a wrong answer that reached production.
-
 ## Modules
 
 ```sh
-go get github.com/liliang-cn/alchemy             # service, pkg/recall
+go get github.com/liliang-cn/alchemy             # service, pipeline, pkg/recall, pkg/agenttool
 go get github.com/liliang-cn/alchemy/connectors  # the six stores
-go get github.com/liliang-cn/alchemy/mcp         # MCP server
+go get github.com/liliang-cn/alchemy/mcp         # alchemy-mcp and alchemy-load
 ```
 
 ## Environment
 
-Service: `ALCHEMY_TOKEN_FILE` `ALCHEMY_ADDR` `ALCHEMY_HTTP_ADDR` `ALCHEMY_RULES`.
-MCP: `ALCHEMY_MCP_USER` `ALCHEMY_MCP_PASSWORD` `ALCHEMY_MCP_DSN` `ALCHEMY_MCP_TOKEN`.
-Credentials never come from a flag.
+- **Service**: `ALCHEMY_TOKEN` / `ALCHEMY_TOKEN_FILE`, `ALCHEMY_ADDR`, `ALCHEMY_HTTP_ADDR`, `ALCHEMY_SPOOL`, `ALCHEMY_RULES`, `ALCHEMY_CAPACITY`, `ALCHEMY_SWEEP`, `ALCHEMY_MODEL_CONCURRENCY`, `ALCHEMY_EXTRACT_CACHE`
+- **Postgres store**: `ALCHEMY_STORE=postgres`, `ALCHEMY_STORE_DSN` / `ALCHEMY_STORE_DSN_FILE`, `ALCHEMY_STORE_SCHEMA`
+- **MCP / Loader**: `ALCHEMY_MCP_USER`, `ALCHEMY_MCP_PASSWORD`, `ALCHEMY_MCP_DSN`, `ALCHEMY_MCP_TOKEN`
 
-Design and the reasoning behind each decision: `DESIGN.md`.
+Credentials never come from a CLI flag.
 
 ## License
 

@@ -25,6 +25,20 @@ func main() {
 }
 
 func run(args []string, getenv func(string) string, stdout, stderr *os.File) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "serve":
+			args = args[1:]
+		case "run":
+			return runLocal(args[1:], getenv, stdout, stderr)
+		case "diff":
+			return runDiff(args[1:], stdout, stderr)
+		case "query":
+			return runQuery(args[1:], getenv, stdout, stderr)
+		case "tools":
+			return runTools(args[1:], stdout, stderr)
+		}
+	}
 	s, err := parseFlags(args, getenv, stderr)
 	if err != nil {
 		return err

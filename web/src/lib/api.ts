@@ -138,6 +138,14 @@ export interface Counts {
   vectors: number
 }
 
+export interface Proposal {
+  kind: string
+  type: string
+  from?: string[]
+  to?: string[]
+  records: number
+}
+
 export interface Result {
   entities: Entity[]
   relations: Relation[]
@@ -148,7 +156,44 @@ export interface Result {
   duplicates: unknown[]
   counts?: Counts
   supersessions?: unknown[]
-  proposals?: { kind: string; type: string; records: number }[]
+  proposals?: Proposal[]
+}
+
+export interface DiffFieldChange {
+  field: string
+  before?: unknown
+  after?: unknown
+}
+
+export interface DiffEntityChange {
+  id: string
+  type: string
+  name: string
+  changes: DiffFieldChange[]
+}
+
+export interface GraphDiff {
+  base_job: string
+  head_job: string
+  summary: {
+    added_entities: number
+    removed_entities: number
+    changed_entities: number
+    added_relations: number
+    removed_relations: number
+  }
+  names: Record<string, string>
+  added_entities: Entity[]
+  removed_entities: Entity[]
+  changed_entities: DiffEntityChange[]
+  added_relations: Relation[]
+  removed_relations: Relation[]
+}
+
+export interface ExtendOntologyResult {
+  id: string
+  added: string[]
+  ontology: string
 }
 
 export interface Graph {
@@ -305,6 +350,12 @@ export const api = {
   findings: (id: string) => call<Findings>(`/ui/jobs/${encodeURIComponent(id)}/findings`),
   decide: (id: string, decisions: Decision[]) =>
     call<DecideResponse>(`/ui/jobs/${encodeURIComponent(id)}/decisions`, json({ decisions })),
+  diff: (base: string, head: string) => {
+    const q = new URLSearchParams({ base, head })
+    return call<GraphDiff>(`/ui/diff?${q}`)
+  },
+  extendOntology: (body: { ontology: string; part: string; by: string; new_id?: string; proposals: Proposal[] }) =>
+    call<ExtendOntologyResult>("/ui/ontology/extend", json(body)),
   assert: (body: {
     entities?: Entity[]
     relations?: Relation[]

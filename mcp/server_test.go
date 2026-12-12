@@ -276,3 +276,41 @@ func (s *store) Unanswered(_ context.Context, load, about string) ([]recall.Ques
 	}
 	return nil, nil
 }
+
+func TestGroundingRulesPromptAndServeResult(t *testing.T) {
+	res := alchemy.Result{
+		Job: "job-mem",
+		Entities: []alchemy.Entity{
+			{ID: "svc:alchemy", Type: "Service", Name: "alchemy-svc", Provenance: alchemy.Provenance{Source: "topo.json", Chunk: -1, Producer: alchemy.ProducerGraphImport}},
+		},
+	}
+	server, _ := mcp.ServeResult(res, "")
+	ct, st := sdk.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := server.Connect(ctx, st, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer cs.Close()
+
+	out, isErr := callTool(t, cs, "graph_find", map[string]any{"name": "alchemy"})
+	if isErr || !strings.Contains(out, "alchemy-svc") {
+		t.Fatalf("ServeResult graph_find = %q, isErr=%v", out, isErr)
+	}
+
+	pr, err := cs.GetPrompt(ctx, &sdk.GetPromptParams{Name: "alchemy_grounding_rules"})
+	if err != nil {
+		t.Fatalf("GetPrompt: %v", err)
+	}
+	if len(pr.Messages) != 1 {
+		t.Fatalf("prompt messages = %d, want 1", len(pr.Messages))
+	}
+	tc, ok := pr.Messages[0].Content.(*sdk.TextContent)
+	if !ok || !strings.Contains(tc.Text, "[source#chunk]") {
+		t.Fatalf("unexpected prompt content: %#v", pr.Messages[0].Content)
+	}
+}

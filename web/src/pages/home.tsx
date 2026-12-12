@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   FileText,
   FileUp,
+  GitCompareArrows,
   GitFork,
   Loader2,
   PanelLeftClose,
@@ -20,6 +21,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { DiffView } from "@/components/diff-view"
 import { OntologyEditor } from "@/components/ontology-editor"
 import { Shell } from "@/components/shell"
 import { StateBadge } from "@/components/state-badge"
@@ -68,7 +70,7 @@ const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024
 const stored = (k: string, d: string) => localStorage.getItem(`alchemy.${k}`) ?? d
 
 type JobFilter = "all" | "review" | "done" | "failed"
-type ActiveView = { kind: "welcome" } | { kind: "new" } | { kind: "job"; id: string }
+type ActiveView = { kind: "welcome" } | { kind: "new"; ontologyOverride?: string } | { kind: "diff"; base?: string; head?: string } | { kind: "job"; id: string }
 
 function parseLocation(): ActiveView {
   const m = /^\/ui\/jobs\/([^/]+)\/?$/.exec(location.pathname)
@@ -92,17 +94,6 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
     })
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
-        e.preventDefault()
-        toggleSidebar()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [toggleSidebar])
-
   const navigate = useCallback((next: ActiveView) => {
     setView(next)
     const targetPath = next.kind === "job" ? `/ui/jobs/${encodeURIComponent(next.id)}` : "/ui/"
@@ -110,6 +101,24 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
       window.history.pushState(null, "", targetPath)
     }
   }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault()
+        toggleSidebar()
+        return
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault()
+        navigate({ kind: "new" })
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [toggleSidebar, navigate])
 
   useEffect(() => {
     const onPop = () => setView(parseLocation())
@@ -151,11 +160,13 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
   }, [jobs, filter])
 
   const reviewCount = useMemo(() => (jobs ?? []).filter((j) => j.job.state === "JOB_STATE_NEEDS_REVIEW").length, [jobs])
+  const succeededCount = useMemo(() => (jobs ?? []).filter((j) => j.job.state === "JOB_STATE_SUCCEEDED").length, [jobs])
 
   const runInstantDemo = async (sample: SampleSpec) => {
     setDemoBusy(true)
     try {
-      const file = new File([sample.content], sample.filename, { type: "application/sql" })
+      const mime = sample.filename.endsWith(".json") ? "application/json" : "application/sql"
+      const file = new File([sample.content], sample.filename, { type: mime })
       const up = await api.upload(file, sample.kind)
       const part = SOURCE_KINDS.find((k) => k.value === sample.kind)?.part
       const job = await api.create({ source_ids: [up.id], ...(part ? { part } : {}) })
@@ -213,14 +224,15 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
           aria-hidden={!sidebarOpen}
         >
           <div className="flex min-h-0 flex-1 flex-col lg:w-[320px]">
-          {/* Primary action above Jobs list */}
-          <div className="border-b p-3">
+          {/* Primary actions above Jobs list */}
+          <div className="flex items-center gap-1.5 border-b p-3">
             <Button
               type="button"
               variant={view.kind === "new" ? "default" : "outline"}
               onClick={() => navigate({ kind: "new" })}
+              title="New job (N)"
               className={cn(
-                "h-9 w-full justify-center gap-2 text-xs font-medium",
+                "h-9 flex-1 justify-center gap-2 text-xs font-medium",
                 view.kind === "new"
                   ? "bg-foreground text-background hover:bg-foreground/90"
                   : "bg-card text-foreground hover:bg-background",
@@ -228,6 +240,22 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
             >
               <Plus className="size-3.5" />
               New job
+            </Button>
+            <Button
+              type="button"
+              variant={view.kind === "diff" ? "default" : "outline"}
+              disabled={succeededCount < 2}
+              onClick={() => navigate({ kind: "diff" })}
+              title="Compare two jobs"
+              className={cn(
+                "h-9 gap-1.5 px-2.5 text-xs font-medium",
+                view.kind === "diff"
+                  ? "bg-foreground text-background hover:bg-foreground/90"
+                  : "bg-card text-foreground hover:bg-background",
+              )}
+            >
+              <GitCompareArrows className="size-3.5" />
+              Diff
             </Button>
           </div>
 
@@ -322,7 +350,7 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
           </div>
         </aside>
 
-        {/* Right main pane: Welcome animation | New job form | Selected job LiveView */}
+        {/* Right main pane: Welcome animation | New job form | Compare Diff | Selected job LiveView */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
           {view.kind === "welcome" ? (
             <div className="min-h-0 flex-1 overflow-y-auto">
@@ -332,6 +360,8 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="mx-auto w-full max-w-4xl px-6 py-6">
                 <NewJobComposer
+                  key={view.ontologyOverride ? "promoted" : "default"}
+                  initialOntology={view.ontologyOverride}
                   onAuth={onAuth}
                   onInstantDemo={runInstantDemo}
                   demoBusy={demoBusy}
@@ -342,8 +372,19 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
                 />
               </div>
             </div>
+          ) : view.kind === "diff" ? (
+            <DiffView jobs={jobs ?? []} initialBase={view.base} initialHead={view.head} onAuth={onAuth} />
           ) : (
-            <JobDetailView id={view.id} onAuth={onAuth} onJobUpdated={load} />
+            <JobDetailView
+              id={view.id}
+              onAuth={onAuth}
+              onJobUpdated={load}
+              onCompare={(jobId) => navigate({ kind: "diff", head: jobId })}
+              onUseOntology={(nextOntology) => {
+                localStorage.setItem("alchemy.ontology", nextOntology)
+                navigate({ kind: "new", ontologyOverride: nextOntology })
+              }}
+            />
           )}
         </main>
       </div>
@@ -352,17 +393,20 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
 }
 
 function NewJobComposer({
+  initialOntology,
   onAuth,
   onInstantDemo,
   demoBusy,
   onCreated,
 }: {
+  initialOntology?: string
   onAuth: () => void
   onInstantDemo: (s: SampleSpec) => Promise<void>
   demoBusy: boolean
   onCreated: (jobId: string) => Promise<void>
 }) {
   const [kind, setKind] = useState<SourceKind>(() => {
+    if (initialOntology) return "SOURCE_KIND_DOCUMENT"
     const k = stored("kind", "SOURCE_KIND_DOCUMENT") as SourceKind
     return SOURCE_KINDS.some((x) => x.value === k) ? k : "SOURCE_KIND_DOCUMENT"
   })
@@ -380,7 +424,7 @@ function NewJobComposer({
   const [embModel, setEmbModel] = useState(stored("emb_model", ""))
   const [embKey, setEmbKey] = useState("")
 
-  const [ontology, setOntology] = useState(stored("ontology", DEFAULT_ONTOLOGY))
+  const [ontology, setOntology] = useState(() => initialOntology || stored("ontology", DEFAULT_ONTOLOGY))
   const [showOptOntology, setShowOptOntology] = useState(false)
   const [all, setAll] = useState(stored("all", "1") === "1")
   const [progress, setProgress] = useState<{ step: string; pct: number } | null>(null)
