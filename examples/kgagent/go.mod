@@ -17,9 +17,9 @@ replace github.com/liliang-cn/alchemy => ../..
 replace github.com/liliang-cn/alchemy/connectors => ../../connectors
 
 require (
-	github.com/liliang-cn/agent-go/v3 v3.89.0
-	github.com/liliang-cn/alchemy v0.10.0
-	github.com/liliang-cn/alchemy/connectors v0.10.0
+	github.com/liliang-cn/agent-go/v3 v3.90.0
+	github.com/liliang-cn/alchemy v0.10.1
+	github.com/liliang-cn/alchemy/connectors v0.10.1
 	google.golang.org/grpc v1.83.2
 )
 
@@ -91,7 +91,7 @@ require (
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/json-iterator/go v0.0.0-20171115153421-f7279a603ede // indirect
 	github.com/liliang-cn/agentexec v0.6.0 // indirect
-	github.com/liliang-cn/cortexdb/v2 v2.183.0 // indirect
+	github.com/liliang-cn/cortexdb/v2 v2.186.0 // indirect
 	github.com/liliang-cn/mcp-swagger-server v1.3.0 // indirect
 	github.com/liliang-cn/pipeit v0.2.1 // indirect
 	github.com/liliang-cn/skills-go v1.9.1 // indirect
