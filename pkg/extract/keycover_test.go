@@ -46,9 +46,13 @@ func TestADifferentVocabularyIsADifferentQuestionAndADifferentAddress(t *testing
 	}
 }
 
-// The user prompt names the source, the chunk index and the heading, so two
-// chunks with identical text under different headings ask different questions.
-// Sharing an address between them is the same failure one level down.
+// The user prompt names the source and the heading, so two chunks with
+// identical text under different headings ask different questions. Sharing an
+// address between them is the same failure one level down.
+//
+// It names the index too, and that one is not a question: it says where the
+// chunk is, for whoever reads the transcript, and moves whenever anything is
+// inserted before it.
 func TestADifferentPromptIsADifferentAddress(t *testing.T) {
 	v := vocabOf(t, "Cluster", "Node")
 	llm := &fakeLLM{name: "m"}
@@ -62,13 +66,17 @@ func TestADifferentPromptIsADifferentAddress(t *testing.T) {
 		{"the chunk itself", base},
 		{"a different heading", withHeading(base, "Storage")},
 		{"a different source", withSource(base, "b.md")},
-		{"a different index", withIndex(base, 7)},
 	} {
 		addr := keyFor(tc.chunk, Options{LLM: llm, OntologyID: "sds@3", Vocabulary: v}).Address()
 		if prev, ok := seen[addr]; ok {
 			t.Errorf("%q shares an address with %q, but they ask the model different questions", tc.name, prev)
 		}
 		seen[addr] = tc.name
+	}
+
+	o := Options{LLM: llm, OntologyID: "sds@3", Vocabulary: v}
+	if keyFor(base, o).Address() != keyFor(withIndex(base, 7), o).Address() {
+		t.Error("the same chunk further down the document has another address")
 	}
 }
 

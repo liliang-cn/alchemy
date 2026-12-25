@@ -24,6 +24,11 @@ func newBaseIndex(res *alchemy.Result) *baseIndex {
 	if res == nil || len(res.Chunks) == 0 {
 		return nil
 	}
+	// Answers to another prompt are answers to another question. A result from
+	// before the version was recorded does not say, and is taken as it is.
+	if res.PromptVersion != "" && res.PromptVersion != PromptVersion {
+		return nil
+	}
 	unread := make(map[string]bool, len(res.Unread))
 	for _, u := range res.Unread {
 		unread[u.Source+"\x00"+u.Locator] = true

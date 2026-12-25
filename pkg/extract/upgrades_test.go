@@ -211,6 +211,17 @@ func TestBaseReuseIsForTheModelThatReadIt(t *testing.T) {
 			t.Errorf("%s: %d calls, want %d", name, n, want)
 		}
 	}
+	// The same model, asked with another version of the prompt.
+	old := *base
+	old.PromptVersion = "extract/1"
+	again := testOptions(&fakeLLM{name: "old", replies: replies})
+	again.Base = &old
+	if _, err := Extract(context.Background(), chunks, again); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(again.LLM.(*fakeLLM).requests()); n != 2 {
+		t.Errorf("another prompt's answers were reused: %d calls, want 2", n)
+	}
 	// A base in which nothing was found still names its model in its calls.
 	llm := &fakeLLM{name: "new", replies: map[int]string{0: replies[1]}}
 	opts := testOptions(llm)

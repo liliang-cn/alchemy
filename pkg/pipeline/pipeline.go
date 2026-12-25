@@ -33,6 +33,7 @@ import (
 	"github.com/liliang-cn/alchemy/pkg/budget"
 	"github.com/liliang-cn/alchemy/pkg/cache"
 	"github.com/liliang-cn/alchemy/pkg/chunk"
+	"github.com/liliang-cn/alchemy/pkg/extract"
 	"github.com/liliang-cn/alchemy/pkg/ontology"
 	"github.com/liliang-cn/alchemy/pkg/review"
 	"github.com/liliang-cn/alchemy/pkg/source/tabular"
@@ -413,6 +414,9 @@ func (r *run) finish(res alchemy.Result) alchemy.Result {
 	// well as the finished one, because §7.3's hold is a state of a job rather
 	// than a different job.
 	res.Job = r.req.Job
+	if len(r.docs) > 0 {
+		res.PromptVersion = extract.PromptVersion
+	}
 	res.Unread = r.unread
 	res.ModelCalls = aggregate(r.modelCalls)
 	// The policies the records were extracted under, so that the name every

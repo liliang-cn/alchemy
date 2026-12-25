@@ -351,10 +351,10 @@ func TestACachedRelationResolvesItsEndsInTheJobItIsUsedIn(t *testing.T) {
 // the confidence — and the provenance is restated for the chunk in hand.
 //
 // The scenario is narrower than it once was and the narrowing is the point. The
-// address now covers the whole prompt, which carries the source and the chunk
-// index, so a hit can only come from the same passage of the same document.
-// What can still differ is what the prompt does not carry: the chunking
-// strategy. A one-paragraph document cut as `whole` and cut as `paragraph`
+// address covers the source, the heading and the text, so a hit can only come
+// from the same words of the same document. What can still differ is what the
+// address does not carry: where in the document they are (see
+// TestAMovedChunkIsNotBoughtAgain) and the chunking strategy. A one-paragraph document cut as `whole` and cut as `paragraph`
 // asks an identical question and must be cited to the strategy that actually
 // ran, because §7.1 makes the chunking part of the provenance — a graph
 // re-extracted under a different strategy is a different graph, and a reader
@@ -407,5 +407,35 @@ func TestACachedChunkIsCitedToTheDocumentItWasReadIn(t *testing.T) {
 	want.Confidence = 0
 	if got.Relations[0].Provenance != want {
 		t.Errorf("relation provenance =\n%#v\nwant\n%#v", got.Relations[0].Provenance, want)
+	}
+}
+
+// A paragraph inserted at the top moves every chunk after it. Only the new one
+// is bought, and the moved one is cited to where it is now.
+func TestAMovedChunkIsNotBoughtAgain(t *testing.T) {
+	const cluster = "SuperAI is a cluster in eu."
+	c := cache.NewMemory(8)
+	first := testOptions(&fakeLLM{name: "m", replies: map[int]string{
+		0: `{"entities":[{"type":"Cluster","name":"SuperAI"}],"relations":[]}`,
+	}})
+	first.Cache = c
+	if _, err := Extract(context.Background(), []alchemy.Chunk{{Index: 0, Text: cluster, Source: "a.md"}}, first); err != nil {
+		t.Fatal(err)
+	}
+	llm := &fakeLLM{name: "m", replies: map[int]string{0: `{"entities":[],"relations":[]}`}}
+	second := testOptions(llm)
+	second.Cache = c
+	got, err := Extract(context.Background(), []alchemy.Chunk{
+		{Index: 0, Text: "A new introduction.", Source: "a.md"},
+		{Index: 1, Text: cluster, Source: "a.md"},
+	}, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(llm.requests()); n != 1 {
+		t.Errorf("%d calls, want 1 for the new chunk", n)
+	}
+	if len(got.Entities) != 1 || got.Entities[0].Provenance.Chunk != 1 {
+		t.Errorf("entities = %+v, want SuperAI cited to chunk 1", got.Entities)
 	}
 }

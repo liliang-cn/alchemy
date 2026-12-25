@@ -499,6 +499,8 @@ message CreateJobRequest {
   // what their endpoint is sold with should say so.
   int32 concurrency = 8;
   repeated KnownEntity known_entities = 9;
+  // A finished job whose answers are reused for the chunks that have not
+  // changed, if the same model read them with the same prompt.
   string base_job_id = 10;
   bool reuse_across_ontology = 11;
   bool ocr_mixed_media = 12;
@@ -887,6 +889,10 @@ message Result {
   // The types this corpus used and the ontology does not declare, one per type
   // rather than one per record.
   repeated Proposal proposals = 16;
+  // The version of the prompt the documents were read with; empty when no
+  // document was. A later job given this one as base_job_id reuses its answers
+  // only while the prompt is the same.
+  string prompt_version = 17;
 }
 
 // StandingRule is one rule of a set: what it is called, and what the model was
@@ -958,6 +964,8 @@ message ResultPage {
   repeated RuleSet rule_sets = 14;
   repeated Supersession supersessions = 17;
   repeated Proposal proposals = 18;
+  // Set on the first page only. See Result.prompt_version.
+  string prompt_version = 19;
 }
 
 // ---------------------------------------------------------------------------

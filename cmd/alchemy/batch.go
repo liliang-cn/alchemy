@@ -30,8 +30,7 @@ type resolvedInput struct {
 type runManifest struct {
 	Version      int               `json:"version"`
 	OntologyHash string            `json:"ontology_hash,omitempty"`
-	Model        string            `json:"model,omitempty"`  // that read the documents
-	Prompt       string            `json:"prompt,omitempty"` // version it was asked with
+	Model        string            `json:"model,omitempty"` // that read the documents
 	ResultPath   string            `json:"result_path,omitempty"`
 	Files        map[string]string `json:"files"`
 }

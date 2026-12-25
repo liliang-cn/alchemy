@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/liliang-cn/alchemy/pkg/extract"
 )
 
 func TestRunLocalDirectoryBatchSkipsHiddenAndNonGraphJSON(t *testing.T) {
@@ -205,6 +207,9 @@ func TestRunLocalManifestIncrementalReuseAndBaseExtraction(t *testing.T) {
 	res, err := loadResultFile(outPath)
 	if err != nil {
 		t.Fatalf("loadResultFile after run 3: %v", err)
+	}
+	if res.PromptVersion != extract.PromptVersion {
+		t.Errorf("prompt version = %q, want %q", res.PromptVersion, extract.PromptVersion)
 	}
 	names := map[string]bool{}
 	for _, e := range res.Entities {

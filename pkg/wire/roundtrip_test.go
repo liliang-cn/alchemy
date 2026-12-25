@@ -208,6 +208,7 @@ func everything() alchemy.Result {
 				Provenance: prov(37, alchemy.ProducerHuman),
 			},
 		},
+		PromptVersion: "extract/4",
 		Proposals: []alchemy.Proposal{
 			{
 				Kind: alchemy.ProposalEntity, Type: "Team", Records: 4,

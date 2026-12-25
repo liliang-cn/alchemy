@@ -81,7 +81,7 @@ Document jobs require an ontology (`name@version`) and a per-job LLM endpoint (a
   - `known_entities`: Pass authoritative IDs/names/aliases to ground extracted entities and surface matches during verification.
   - `valid_from` / `valid_to`: Non-overlapping validity periods avoid false `at_most_one_in/out` cardinality conflicts.
   - `quote` & `locator`: Verifier checks extracted quotes deterministically against source chunks (`VIOLATION_KIND_UNVERIFIED_QUOTE`) while preserving PDF page ranges / slide numbers.
-  - `base_job_id` + `reuse_across_ontology`: Incremental re-extraction reuses unchanged chunks without re-calling the LLM, if the same model read them.
+  - `base_job_id` + `reuse_across_ontology`: Incremental re-extraction reuses unchanged chunks without re-calling the LLM, if the same model read them with the same prompt.
 - **Structured output**: `response_format` defaults to `"auto"` (ontology-derived JSON Schema with automatic `json_object` fallback).
 
 ## Core API

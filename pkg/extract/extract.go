@@ -340,7 +340,7 @@ func keyFor(c alchemy.Chunk, opts Options) cache.Key {
 	// schema, would otherwise compute one address over one chunk and the second
 	// would be handed an extraction performed under a vocabulary it never asked
 	// for. The user prompt is in for the same reason one level down: it carries
-	// the source, the chunk index and the heading, so two identical paragraphs
+	// the source and the heading, so two identical paragraphs
 	// under different headings are two different questions.
 	//
 	// The cost is that a paragraph repeated across two documents is bought
@@ -349,7 +349,7 @@ func keyFor(c alchemy.Chunk, opts Options) cache.Key {
 	// was only ever a side effect — one that returned an answer to a question
 	// nobody had asked.
 	return cache.Key{
-		Chunk:    userPrompt(c),
+		Chunk:    question(c),
 		Model:    opts.LLM.Name(),
 		Ontology: opts.OntologyID,
 		Prompt:   PromptVersion,

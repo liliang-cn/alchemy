@@ -67,6 +67,7 @@ func (s *Server) StreamResult(req *alchemyv1.GetResultRequest, stream grpc.Serve
 			// pages into a Result should be able to hand it on complete rather
 			// than filling the job in from what it remembers asking for.
 			page.Job = res.Job
+			page.PromptVersion = res.PromptVersion
 			page.Counts = countsToProto(res.Counts)
 			page.ModelCalls = each(res.ModelCalls, modelCallToProto)
 			page.Unread = each(res.Unread, unreadToProto)

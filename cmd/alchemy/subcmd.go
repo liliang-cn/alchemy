@@ -111,12 +111,13 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 			unchanged, changed, removed, exactMatch := diffManifest(prev, currentHashes, ontoHash)
 			// Naming no model asks for whatever is there. Naming another one
 			// asks for its reading: the prior result is then at most a base,
-			// whose chunks are reused if the same model read them.
-			samePrompt := prev.Prompt == "" || prev.Prompt == extract.PromptVersion
-			if *llmModel != "" && (prev.Model != *llmModel || !samePrompt) {
-				exactMatch = false
-			}
+			// whose chunks are reused if the same model read them with
+			// the same prompt.
 			if prevRes, ok := loadManifestPreviousResult(prev); ok {
+				samePrompt := prevRes.PromptVersion == "" || prevRes.PromptVersion == extract.PromptVersion
+				if *llmModel != "" && (prev.Model != *llmModel || !samePrompt) {
+					exactMatch = false
+				}
 				if exactMatch {
 					raw, err := writeResultOutput(*prevRes, *outPath, stdout)
 					if err != nil {
@@ -144,9 +145,7 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 						prevRes.Counts.Violations, prevRes.Counts.Conflicts, len(prevRes.Proposals))
 					return nil
 				}
-				if samePrompt {
-					baseRes = prevRes
-				}
+				baseRes = prevRes
 				fmt.Fprintf(stderr, "alchemy run: manifest loaded (%d unchanged, %d changed/added, %d removed)\n",
 					unchanged, changed, removed)
 			}
@@ -260,7 +259,6 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 			Version:      1,
 			OntologyHash: ontoHash,
 			Model:        *llmModel,
-			Prompt:       extract.PromptVersion,
 			ResultPath:   resPath,
 			Files:        currentHashes,
 		}); err != nil {
