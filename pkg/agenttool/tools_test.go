@@ -437,3 +437,34 @@ func TestEveryPrimitiveHasATool(t *testing.T) {
 		}
 	}
 }
+
+func TestClaimsAndCiteSurfaceQuoteTemporalBoundsAndLocator(t *testing.T) {
+	s := graph()
+	c := s.claims["person:mira"][1]
+	c.Quote = "Mira works for Halcyon."
+	c.ValidFrom = "2024-01-01"
+	c.ValidTo = "2026-01-01"
+	s.claims["person:mira"][1] = c
+
+	cit := s.chunks["[profile.pdf#20]"]
+	cit.Locator = "page 3"
+	s.chunks["[profile.pdf#20]"] = cit
+
+	g := &agenttool.Graph{Reader: s, Load: "ld-1"}
+	byName := map[string]agenttool.Tool{}
+	for _, tool := range g.Tools() {
+		byName[tool.Name] = tool
+	}
+
+	claimsOut := call(t, byName["graph_claims"], map[string]any{"id": "person:mira"})
+	for _, want := range []string{"valid_from 2024-01-01", "valid_to 2026-01-01", `quote="Mira works for Halcyon."`} {
+		if !strings.Contains(claimsOut, want) {
+			t.Errorf("graph_claims output missing %q:\n%s", want, claimsOut)
+		}
+	}
+
+	citeOut := call(t, byName["graph_cite"], map[string]any{"source": "profile.pdf", "chunk": "20"})
+	if !strings.Contains(citeOut, "page 3") {
+		t.Errorf("graph_cite output missing locator %q:\n%s", "page 3", citeOut)
+	}
+}

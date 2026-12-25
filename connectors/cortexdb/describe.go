@@ -177,6 +177,7 @@ func (l *Loader) Cite(ctx context.Context, load, source string, index int) (reca
 		return recall.Citation{
 			Source: source, Index: index, Text: c.Content,
 			Start: atoi(c.Metadata[pre+"start"]), End: atoi(c.Metadata[pre+"end"]),
+			Locator: c.Metadata[pre+keyLocator],
 		}, nil
 	}
 	// Not in the embedding store, which is where a chunk lives when alchemy
@@ -291,6 +292,7 @@ func (l *Loader) citeDocument(ctx context.Context, load, source string, index in
 	return recall.Citation{
 		Source: source, Index: index, Text: doc.Content,
 		Start: num(doc.Metadata[pre+"start"]), End: num(doc.Metadata[pre+"end"]),
+		Locator: str(doc.Metadata[pre+keyLocator]),
 	}, true, nil
 }
 

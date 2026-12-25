@@ -10,21 +10,27 @@ export interface KindDef {
 
 export const SOURCE_KINDS: KindDef[] = [
   { value: "SOURCE_KIND_DDL", label: "SQL schema", part: "schema", exts: ".sql", needsLLM: false },
-  { value: "SOURCE_KIND_DOCUMENT", label: "Document", part: "prose", exts: ".md .txt .html .pdf .docx", needsLLM: true },
+  { value: "SOURCE_KIND_DOCUMENT", label: "Document", part: "prose", exts: ".md .txt .html .pdf .docx .pptx .png .jpg .webp", needsLLM: true },
   { value: "SOURCE_KIND_TABULAR", label: "Table", part: "tabular", exts: ".csv .tsv .xlsx", needsLLM: true },
   { value: "SOURCE_KIND_GRAPH", label: "Graph", part: "", exts: ".json", needsLLM: false },
 ]
+
+export const UPLOAD_ACCEPT = ".sql,.md,.txt,.html,.htm,.pdf,.docx,.pptx,.png,.jpg,.jpeg,.webp,.csv,.tsv,.xlsx,.json"
 
 export function guessKind(name: string): SourceKind {
   const n = name.toLowerCase()
   if (n.endsWith(".sql")) return "SOURCE_KIND_DDL"
   if (n.endsWith(".csv") || n.endsWith(".tsv") || n.endsWith(".xlsx")) return "SOURCE_KIND_TABULAR"
   if (n.endsWith(".json")) return "SOURCE_KIND_GRAPH"
+  if (n.endsWith(".pptx") || n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".webp")) {
+    return "SOURCE_KIND_DOCUMENT"
+  }
   return "SOURCE_KIND_DOCUMENT"
 }
 
 export interface OntologyEntity {
   name: string
+  supers?: string[]
   description?: string
   attributes?: string[]
   examples?: string[]

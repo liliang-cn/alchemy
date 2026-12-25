@@ -34,6 +34,9 @@ type Options struct {
 	// OCRMixedMedia enables OCR (or Unread reporting when OCR is nil) for images
 	// embedded inside pages or documents that already contain a text layer.
 	OCRMixedMedia bool
+	// OCRConcurrency bounds how many PDF page OCR calls run in parallel.
+	// Values <= 0 use the default of 4 workers.
+	OCRConcurrency int
 }
 
 // Page records the text and byte span of one logical page, slide, or image

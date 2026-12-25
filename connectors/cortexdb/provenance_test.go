@@ -202,4 +202,33 @@ func TestLocatorQuoteAndTemporalValiditySurviveLoad(t *testing.T) {
 	if chunkMeta["_locator"] != "page 1" {
 		t.Errorf("chunk _locator = %q, want %q", chunkMeta["_locator"], "page 1")
 	}
+
+	claims, err := l.Claims(context.Background(), "run-P3", "e1")
+	if err != nil {
+		t.Fatalf("Claims: %v", err)
+	}
+	var foundUses bool
+	for _, c := range claims {
+		if c.Type != "USES" {
+			continue
+		}
+		foundUses = true
+		if c.Quote != "SuperAI uses CortexDB." {
+			t.Errorf("Claim.Quote = %q, want verbatim quote", c.Quote)
+		}
+		if c.ValidFrom != "2024-01-01" || c.ValidTo != "2026-01-01" {
+			t.Errorf("Claim validity = %q..%q, want 2024-01-01..2026-01-01", c.ValidFrom, c.ValidTo)
+		}
+	}
+	if !foundUses {
+		t.Fatalf("USES claim not found in %+v", claims)
+	}
+
+	cit, err := l.Cite(context.Background(), "run-P3", "architecture.pdf", 0)
+	if err != nil {
+		t.Fatalf("Cite: %v", err)
+	}
+	if cit.Locator != "page 1" {
+		t.Errorf("Citation.Locator = %q, want %q", cit.Locator, "page 1")
+	}
 }

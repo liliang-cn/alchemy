@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 )
@@ -118,5 +121,107 @@ func TestScannedPageWhereOCRFailsIsReportedUnread(t *testing.T) {
 	}
 	if !strings.Contains(res.Unread[0].Reason, "model endpoint refused") {
 		t.Errorf("Reason = %q, want the model's own error in it", res.Unread[0].Reason)
+	}
+}
+
+type parallelOCR struct {
+	active    atomic.Int32
+	maxActive atomic.Int32
+	calls     atomic.Int32
+}
+
+func (p *parallelOCR) Name() string { return "parallel-ocr" }
+
+func (p *parallelOCR) Recognize(ctx context.Context, data []byte, _ string) (string, error) {
+	cur := p.active.Add(1)
+	for {
+		prev := p.maxActive.Load()
+		if cur <= prev || p.maxActive.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer p.active.Add(-1)
+	p.calls.Add(1)
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	// Encode page index in width (20 + pageNum). Give earlier pages a longer
+	// delay so workers finish out of order — assembly must still be exact page order.
+	pageNum := cfg.Width - 20
+	delay := time.Duration(8-pageNum) * 12 * time.Millisecond
+	if delay > 0 {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	if pageNum == 5 {
+		return "", errors.New("page 5 ocr timeout")
+	}
+	return fmt.Sprintf("OCR text for page %d.", pageNum), nil
+}
+
+func TestMultiPageConcurrentOCRRunsInParallelAndPreservesExactOrder(t *testing.T) {
+	pdf := multiPageMixedScanPDF([]multiPageScanSpec{
+		{width: 21, height: 16},                             // page 1: scanned
+		{width: 22, height: 16},                             // page 2: scanned
+		{text: "Native text on page 3."},                    // page 3: text layer only
+		{text: "Caption on page 4.", width: 24, height: 16}, // page 4: mixed-media
+		{width: 25, height: 16},                             // page 5: scanned, OCR fails -> Unread
+		{width: 26, height: 16},                             // page 6: scanned
+	})
+
+	ocr := &parallelOCR{}
+	res, err := ReadWithOptions(context.Background(), "book.pdf", bytes.NewReader(pdf), Options{
+		OCR:            ocr,
+		OCRMixedMedia:  true,
+		OCRConcurrency: 3,
+	})
+	if err != nil {
+		t.Fatalf("ReadWithOptions: %v", err)
+	}
+	if got := ocr.maxActive.Load(); got < 2 || got > 3 {
+		t.Errorf("maxActive OCR workers = %d, want between 2 and 3", got)
+	}
+	if got := ocr.calls.Load(); got != 5 {
+		t.Errorf("OCR calls = %d, want 5", got)
+	}
+	if len(res.ModelCalls) != 1 || res.ModelCalls[0].Stage != "ocr" || res.ModelCalls[0].Calls != 5 {
+		t.Fatalf("ModelCalls = %+v, want 5 ocr calls", res.ModelCalls)
+	}
+	if len(res.Unread) != 1 || res.Unread[0].Locator != "page 5" || !strings.Contains(res.Unread[0].Reason, "page 5 ocr timeout") {
+		t.Fatalf("Unread = %+v, want single unread entry for page 5", res.Unread)
+	}
+
+	wantPages := []struct {
+		loc    string
+		substr string
+	}{
+		{"page 1", "OCR text for page 1."},
+		{"page 2", "OCR text for page 2."},
+		{"page 3", "Native text on page 3."},
+		{"page 4", "Caption on page 4."},
+		{"page 6", "OCR text for page 6."},
+	}
+	if len(res.Pages) != len(wantPages) {
+		t.Fatalf("Pages = %d (%+v), want %d", len(res.Pages), res.Pages, len(wantPages))
+	}
+	for i, w := range wantPages {
+		p := res.Pages[i]
+		if p.Locator != w.loc {
+			t.Errorf("Pages[%d].Locator = %q, want %q", i, p.Locator, w.loc)
+		}
+		if res.Text[p.Start:p.End] != p.Text {
+			t.Errorf("Pages[%d] offsets [%d:%d] do not match Text", i, p.Start, p.End)
+		}
+		if !strings.Contains(p.Text, w.substr) {
+			t.Errorf("Pages[%d].Text = %q, want %q", i, p.Text, w.substr)
+		}
+	}
+	if !strings.Contains(res.Pages[3].Text, "OCR text for page 4.") {
+		t.Errorf("mixed page 4 missing OCR text: %q", res.Pages[3].Text)
 	}
 }

@@ -32,7 +32,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api, Unauthorized, type Counts, type Decision, type Findings, type Graph, type JobEvent, type ReviewItem } from "@/lib/api"
-import { fromFindings, fromResult, itemKeys, passageFor, recordOfEdge, recordOfItem, recordOfNode, termsOf, type Model } from "@/lib/graph"
+import { chunkFor, fromFindings, fromResult, itemKeys, recordOfEdge, recordOfItem, recordOfNode, termsOf, type Model } from "@/lib/graph"
 import { cn } from "@/lib/utils"
 
 const STOPPED = new Set(["JOB_STATE_NEEDS_REVIEW", "JOB_STATE_SUCCEEDED", "JOB_STATE_FAILED", "JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"])
@@ -265,6 +265,7 @@ export function JobDetailView({
   const node = selection?.kind === "node" ? model.nodes.find((n) => n.id === selection.id) : undefined
   const edge = selection?.kind === "edge" ? model.edges.find((e) => e.id === selection.id) : undefined
   const rec = node ? recordOfNode(node) : edge ? recordOfEdge(edge) : current ? recordOfItem(current) : null
+  const recChunk = chunkFor(model.chunks, rec?.provenance)
   const terms = termsOf(rec, names)
 
   const latestEvent = events[events.length - 1]
@@ -526,7 +527,17 @@ export function JobDetailView({
           ) : effectiveTab === "proposals" && proposals.length > 0 ? (
             <ProposalsPanel proposals={proposals} onAuth={onAuth} onUseOntology={onUseOntology} />
           ) : effectiveTab === "review" && items.length > 0 ? (
-            <ReviewPanel conflicts={graph?.result.conflicts ?? []} items={items} current={current} onPick={pick} onDecide={decide} names={names} terms={terms} />
+            <ReviewPanel
+              conflicts={graph?.result.conflicts ?? []}
+              chunks={model.chunks}
+              relations={graph?.result.relations ?? []}
+              items={items}
+              current={current}
+              onPick={pick}
+              onDecide={decide}
+              names={names}
+              terms={terms}
+            />
           ) : rec ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center justify-between border-b px-4 py-2">
@@ -558,7 +569,8 @@ export function JobDetailView({
                   rec={rec}
                   node={node}
                   edge={edge}
-                  passage={passageFor(model.chunks, rec.provenance) ?? (current ? current.passage : undefined)}
+                  passage={recChunk?.text ?? (current ? current.passage : undefined)}
+                  locator={recChunk?.locator}
                   terms={terms}
                   names={names}
                   onAuth={onAuth}

@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Loader2, Pencil, X } from "lucide-rea
 import { useEffect, useMemo, useState } from "react"
 
 import { Passage } from "@/components/passage"
-import { PRODUCER_NAME, ProvenanceTable } from "@/components/provenance"
+import { PRODUCER_NAME, ProvenanceTable, TemporalBadge } from "@/components/provenance"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,8 +10,18 @@ import { Label } from "@/components/ui/label"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { label, type Conflict, type Decision, type Edit, type ReviewItem, type ReviewKind, type ReviewVerb } from "@/lib/api"
-import { recordOfItem, type GRecord } from "@/lib/graph"
+import {
+  label,
+  type Chunk,
+  type Conflict,
+  type Decision,
+  type Edit,
+  type Relation,
+  type ReviewItem,
+  type ReviewKind,
+  type ReviewVerb,
+} from "@/lib/api"
+import { chunkFor, recordOfItem, type GRecord } from "@/lib/graph"
 import { cn } from "@/lib/utils"
 
 const KIND_STYLE: Partial<Record<ReviewKind, string>> = {
@@ -54,6 +64,8 @@ export function ReviewPanel({
   names,
   terms,
   conflicts,
+  chunks = [],
+  relations = [],
 }: {
   conflicts: Conflict[]
   items: ReviewItem[]
@@ -62,6 +74,8 @@ export function ReviewPanel({
   onDecide: (d: Decision) => Promise<void>
   names: Map<string, string>
   terms: string[]
+  chunks?: Chunk[]
+  relations?: Relation[]
 }) {
   const [filter, setFilter] = useState<"open" | "all">("open")
   const answered = items.filter((i) => i.answer?.verb).length
@@ -124,6 +138,8 @@ export function ReviewPanel({
             key={current.id}
             item={current}
             conflict={current.kind === "REVIEW_KIND_CONFLICT" ? conflicts.find((c) => c.subject === current.subject) : undefined}
+            chunks={chunks}
+            relations={relations}
             names={names}
             terms={terms}
             onDecide={onDecide}
@@ -141,6 +157,8 @@ export function ReviewPanel({
 function ItemDetail({
   item,
   conflict,
+  chunks,
+  relations,
   names,
   terms,
   onDecide,
@@ -149,6 +167,8 @@ function ItemDetail({
 }: {
   item: ReviewItem
   conflict?: Conflict
+  chunks: Chunk[]
+  relations: Relation[]
   names: Map<string, string>
   terms: string[]
   onDecide: (d: Decision) => Promise<void>
@@ -156,6 +176,19 @@ function ItemDetail({
   next?: () => void
 }) {
   const rec = recordOfItem(item)
+  const chunk = chunkFor(chunks, item.provenance ?? rec?.provenance)
+  const rel =
+    rec?.kind === "relation"
+      ? relations.find(
+          (r) =>
+            r.from === rec.from &&
+            r.to === rec.to &&
+            r.type === rec.type &&
+            (r.key ?? "") === (rec.key ?? ""),
+        )
+      : undefined
+  const prov = item.provenance ?? rec?.provenance
+  const passageText = item.passage || chunk?.text
   const [by, setBy] = useState(localStorage.getItem("alchemy.by") ?? "")
   const [note, setNote] = useState("")
   const [editing, setEditing] = useState(false)
@@ -200,6 +233,7 @@ function ItemDetail({
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
             <KindBadge kind={item.kind} />
             {h.sub && <span className="font-mono text-xs text-muted-foreground">{h.sub}</span>}
+            <TemporalBadge validFrom={rel?.valid_from} validTo={rel?.valid_to} />
           </div>
           <h3 className="text-base leading-snug font-semibold break-words">{h.title}</h3>
           <p className="mt-1 text-xs text-muted-foreground">{item.summary}</p>
@@ -228,9 +262,11 @@ function ItemDetail({
         </div>
       )}
 
-      {(item.passage || terms.length > 0) && <Passage text={item.passage} terms={terms} />}
+      {(passageText || terms.length > 0) && (
+        <Passage text={passageText} terms={terms} quote={prov?.quote} locator={chunk?.locator} />
+      )}
 
-      <ProvenanceTable p={item.provenance} />
+      <ProvenanceTable p={prov} locator={chunk?.locator} validFrom={rel?.valid_from} validTo={rel?.valid_to} />
 
       {item.answer?.verb ? (
         <div className="rounded-lg border bg-muted/40 p-3 text-sm">

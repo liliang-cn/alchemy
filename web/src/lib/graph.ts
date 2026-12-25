@@ -114,9 +114,13 @@ export function itemKeys(it: ReviewItem): string[] {
   return (it.targets ?? []).map((t) => (t.kind === "REF_KIND_RELATION" ? relationIdentity(t) : t.id)).filter(Boolean)
 }
 
-export function passageFor(chunks: Chunk[], p?: Provenance): string | undefined {
+export function chunkFor(chunks: Chunk[], p?: Provenance): Chunk | undefined {
   if (!p) return undefined
-  return chunks.find((c) => c.index === p.chunk && (!c.source || c.source === p.source))?.text
+  return chunks.find((c) => c.index === p.chunk && (!c.source || c.source === p.source))
+}
+
+export function passageFor(chunks: Chunk[], p?: Provenance): string | undefined {
+  return chunkFor(chunks, p)?.text
 }
 
 // Words worth highlighting for a record: its name, and its endpoints' names.

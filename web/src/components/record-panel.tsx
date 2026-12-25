@@ -3,7 +3,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { Passage } from "@/components/passage"
-import { ProducerBadge, ProvenanceTable } from "@/components/provenance"
+import { ProducerBadge, ProvenanceTable, TemporalBadge } from "@/components/provenance"
 import { EditFields } from "@/components/review-panel"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -48,6 +48,7 @@ export function RecordPanel({
   node,
   edge,
   passage,
+  locator,
   terms,
   names,
   onAuth,
@@ -56,18 +57,22 @@ export function RecordPanel({
   node?: GNode
   edge?: GEdge
   passage?: string
+  locator?: string
   terms: string[]
   names: Map<string, string>
   onAuth: () => void
 }) {
   const attrs = node?.entity?.attributes ?? edge?.relation?.attributes
   const aliases = node?.entity?.aliases ?? []
+  const validFrom = edge?.relation?.valid_from
+  const validTo = edge?.relation?.valid_to
   return (
     <div className="grid gap-4 p-4">
       <div>
-        <div className="mb-1 flex items-center gap-1.5">
+        <div className="mb-1 flex flex-wrap items-center gap-1.5">
           <ProducerBadge p={rec.provenance?.producer} />
           <span className="font-mono text-xs text-muted-foreground">{rec.type}</span>
+          <TemporalBadge validFrom={validFrom} validTo={validTo} />
         </div>
         {rec.kind === "entity" ? (
           <h3 className="text-base font-semibold break-words">{rec.name}</h3>
@@ -87,8 +92,8 @@ export function RecordPanel({
       )}
       {attrs && Object.keys(attrs).length > 0 && <Attributes attrs={attrs} />}
 
-      <Passage text={passage} terms={terms} />
-      <ProvenanceTable p={rec.provenance} />
+      <Passage text={passage} terms={terms} quote={rec.provenance?.quote} locator={locator} />
+      <ProvenanceTable p={rec.provenance} locator={locator} validFrom={validFrom} validTo={validTo} />
       <Separator />
       <CorrectDialog rec={rec} onAuth={onAuth} />
     </div>

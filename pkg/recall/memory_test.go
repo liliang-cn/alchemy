@@ -33,11 +33,13 @@ func TestFromResultCoversAllEightPrimitives(t *testing.T) {
 				From:       "person:alice",
 				To:         "svc:alchemy",
 				Type:       "OWNS",
-				Provenance: alchemy.Provenance{Source: "topo.json", Chunk: -1, Producer: alchemy.ProducerGraphImport},
+				ValidFrom:  "2024-01-01",
+				ValidTo:    "2026-12-31",
+				Provenance: alchemy.Provenance{Source: "topo.json", Chunk: -1, Producer: alchemy.ProducerGraphImport, Quote: "Alice Chen owns alchemy-svc."},
 			},
 		},
 		Chunks: []alchemy.Chunk{
-			{Index: 0, Source: "team.md", Text: "Alice Chen leads Core Storage.", Start: 0, End: 30},
+			{Index: 0, Source: "team.md", Locator: "page 1", Text: "Alice Chen leads Core Storage.", Start: 0, End: 30},
 		},
 		Duplicates: []alchemy.Duplicate{
 			{
@@ -77,6 +79,9 @@ func TestFromResultCoversAllEightPrimitives(t *testing.T) {
 	if err != nil || len(claims) != 1 || !claims[0].Stated || claims[0].To != "alchemy-svc" {
 		t.Fatalf("Claims = %+v, err=%v", claims, err)
 	}
+	if claims[0].Quote != "Alice Chen owns alchemy-svc." || claims[0].ValidFrom != "2024-01-01" || claims[0].ValidTo != "2026-12-31" {
+		t.Fatalf("Claims metadata = %+v, want quote and temporal bounds", claims[0])
+	}
 
 	contrib, err := r.Contributions(ctx, "demo", "person:alice")
 	if err != nil || !contrib.Joined() || len(contrib.Contributors) != 2 {
@@ -84,7 +89,7 @@ func TestFromResultCoversAllEightPrimitives(t *testing.T) {
 	}
 
 	cit, err := r.Cite(ctx, "demo", "team.md", 0)
-	if err != nil || cit.Text != "Alice Chen leads Core Storage." {
+	if err != nil || cit.Text != "Alice Chen leads Core Storage." || cit.Locator != "page 1" {
 		t.Fatalf("Cite = %+v, err=%v", cit, err)
 	}
 	if _, err := r.Cite(ctx, "demo", "topo.json", -1); !errors.Is(err, recall.ErrNoChunk) {

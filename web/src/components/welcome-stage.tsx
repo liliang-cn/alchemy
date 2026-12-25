@@ -12,7 +12,7 @@ interface StageDef {
 }
 
 const STAGES: StageDef[] = [
-  { step: "01", title: "Upload", tag: "SQL · DOCX · PDF · XLSX · CSV", hint: "Drop files or paste text" },
+  { step: "01", title: "Upload", tag: "SQL · DOCX · PDF · PPTX · XLSX · IMG", hint: "Drop files or paste text" },
   { step: "02", title: "Extract", tag: "Ontology + JSON Schema", hint: "Deterministic + LLM pass" },
   { step: "03", title: "Review", tag: "Conflicts · Provenance", hint: "Accept, reject, or edit" },
   { step: "04", title: "Explore", tag: "3D LiveView · 6 Stores · MCP", hint: "Inspect & export graph" },
@@ -414,7 +414,7 @@ export function WelcomeStage({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <FileText className="size-3.5 text-[var(--guess)]" />
-            PDF · DOCX · MD · HTML
+            PDF · DOCX · PPTX · MD · HTML · IMG
           </span>
           <span className="inline-flex items-center gap-1.5">
             <FileSpreadsheet className="size-3.5 text-[var(--read)]" />

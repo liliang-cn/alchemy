@@ -110,6 +110,13 @@ type Claim struct {
 	// two say who, and how long ago they said it.
 	By string
 	At string
+	// Quote is an optional verbatim excerpt from the source chunk supporting
+	// this claim.
+	Quote string `json:"quote,omitempty"`
+	// ValidFrom and ValidTo optionally bound the time interval during which
+	// this claim holds, as stated by the source.
+	ValidFrom string `json:"valid_from,omitempty"`
+	ValidTo   string `json:"valid_to,omitempty"`
 }
 
 // NewClaim assembles a claim from an edge and the provenance the store had on
@@ -136,6 +143,7 @@ func NewClaim(from, to Endpoint, typ string, p alchemy.Provenance) Claim {
 		Chunk:    p.Chunk,
 		By:       p.By,
 		At:       p.At,
+		Quote:    p.Quote,
 	}
 }
 
@@ -168,9 +176,18 @@ func (c Claim) String() string {
 	if c.By != "" {
 		fmt.Fprintf(&b, " by %s", c.By)
 	}
+	if c.ValidFrom != "" {
+		fmt.Fprintf(&b, ", valid_from %s", c.ValidFrom)
+	}
+	if c.ValidTo != "" {
+		fmt.Fprintf(&b, ", valid_to %s", c.ValidTo)
+	}
 	b.WriteString(")")
 	if m := Mark(c.Source, c.Chunk); m != "" {
 		b.WriteString(" " + m)
+	}
+	if c.Quote != "" {
+		fmt.Fprintf(&b, " quote=%q", c.Quote)
 	}
 	return b.String()
 }
@@ -211,11 +228,12 @@ func Mark(source string, chunk int) string {
 // parameter had them all at zero, and that is exactly what a reader could not
 // tell without asking which import they were looking at.
 type Citation struct {
-	Source string
-	Index  int
-	Start  int
-	End    int
-	Text   string
+	Source  string
+	Index   int
+	Start   int
+	End     int
+	Locator string `json:"locator,omitempty"`
+	Text    string
 }
 
 // Contributor is one source that had a hand in a node.

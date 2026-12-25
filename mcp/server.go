@@ -18,6 +18,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -29,7 +30,17 @@ import (
 // Version is what the server reports to a client.
 const Version = "0.1.0"
 
-// Serve builds a server offering one MCP tool per question the reader answers.
+// Options configures optional MCP server capabilities such as job-level graph
+// diffing against a live Alchemy HTTP server.
+type Options struct {
+	AlchemyHTTP string
+	Token       string
+	TokenFile   string
+	HTTPClient  *http.Client
+}
+
+// Serve builds a server offering one MCP tool per question the reader answers
+// plus graph_diff for comparing two result snapshots.
 //
 // The load is fixed at construction rather than taken as a tool argument, and
 // that is the one design decision this file makes on its own. Every method in
@@ -40,6 +51,12 @@ const Version = "0.1.0"
 // nothing in the question to tell it — so the operator chooses once, on the
 // command line, and every tool is scoped to it.
 func Serve(r recall.Reader, load string) (*sdk.Server, *agenttool.Graph) {
+	return ServeWithOptions(r, load, Options{})
+}
+
+// ServeWithOptions builds an MCP server with additional options such as
+// AlchemyHTTP credentials for job-based graph_diff calls.
+func ServeWithOptions(r recall.Reader, load string, opts Options) (*sdk.Server, *agenttool.Graph) {
 	g := &agenttool.Graph{Reader: r, Load: load}
 	s := sdk.NewServer(&sdk.Implementation{
 		Name:    "alchemy",
@@ -66,6 +83,7 @@ func Serve(r recall.Reader, load string) (*sdk.Server, *agenttool.Graph) {
 			},
 		}, handler(t))
 	}
+	registerDiffTool(s, opts)
 	s.AddPrompt(&sdk.Prompt{
 		Name:        "alchemy_grounding_rules",
 		Title:       "Alchemy Grounding & Citation Rules",

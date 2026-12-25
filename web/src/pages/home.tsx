@@ -32,8 +32,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { api, Unauthorized, type CreateJob, type JobSummary } from "@/lib/api"
+import { api, Unauthorized, type CreateJob, type JobSummary, type KnownEntity, type TabularOptions } from "@/lib/api"
 import {
   DEFAULT_ONTOLOGY,
   guessKind,
@@ -41,6 +42,7 @@ import {
   ONTOLOGY_PRESETS,
   QUICK_SAMPLES,
   SOURCE_KINDS,
+  UPLOAD_ACCEPT,
   type SampleSpec,
   type SourceKind,
 } from "@/lib/presets"
@@ -362,6 +364,7 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
                 <NewJobComposer
                   key={view.ontologyOverride ? "promoted" : "default"}
                   initialOntology={view.ontologyOverride}
+                  jobs={jobs ?? []}
                   onAuth={onAuth}
                   onInstantDemo={runInstantDemo}
                   demoBusy={demoBusy}
@@ -392,14 +395,48 @@ export function Home({ onAuth, initialJobId = "" }: { onAuth: () => void; initia
   )
 }
 
+function parseKnownEntities(raw: string): { items: KnownEntity[]; error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { items: [], error: "" }
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { entities?: unknown }).entities)
+        ? (parsed as { entities: unknown[] }).entities
+        : null
+    if (!arr) return { items: [], error: "Expected JSON array" }
+    const items: KnownEntity[] = []
+    for (const entry of arr) {
+      if (!entry || typeof entry !== "object") return { items: [], error: "Invalid entry" }
+      const rec = entry as Record<string, unknown>
+      const type = typeof rec.type === "string" ? rec.type.trim() : ""
+      const name = typeof rec.name === "string" ? rec.name.trim() : ""
+      if (!type || !name) return { items: [], error: "Each item needs type and name" }
+      const item: KnownEntity = { type, name }
+      if (typeof rec.id === "string" && rec.id.trim()) item.id = rec.id.trim()
+      if (Array.isArray(rec.aliases)) {
+        const aliases = rec.aliases.filter((a): a is string => typeof a === "string" && a.trim().length > 0).map((a) => a.trim())
+        if (aliases.length) item.aliases = aliases
+      }
+      items.push(item)
+    }
+    return { items, error: "" }
+  } catch (e) {
+    return { items: [], error: (e as Error).message }
+  }
+}
+
 function NewJobComposer({
   initialOntology,
+  jobs,
   onAuth,
   onInstantDemo,
   demoBusy,
   onCreated,
 }: {
   initialOntology?: string
+  jobs: JobSummary[]
   onAuth: () => void
   onInstantDemo: (s: SampleSpec) => Promise<void>
   demoBusy: boolean
@@ -426,15 +463,36 @@ function NewJobComposer({
 
   const [ontology, setOntology] = useState(() => initialOntology || stored("ontology", DEFAULT_ONTOLOGY))
   const [showOptOntology, setShowOptOntology] = useState(false)
+
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [knownEntitiesText, setKnownEntitiesText] = useState("")
+  const [baseJobId, setBaseJobId] = useState("")
+  const [reuseAcrossOntology, setReuseAcrossOntology] = useState(false)
+  const [ocrMixedMedia, setOcrMixedMedia] = useState(false)
+  const [tabularSheet, setTabularSheet] = useState("")
+  const [tabularHeaderRow, setTabularHeaderRow] = useState("")
+  const [tabularAutoHeader, setTabularAutoHeader] = useState(false)
+  const [tabularFillMerged, setTabularFillMerged] = useState(false)
+
   const [all, setAll] = useState(stored("all", "1") === "1")
   const [progress, setProgress] = useState<{ step: string; pct: number } | null>(null)
   const [over, setOver] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const knownFileInput = useRef<HTMLInputElement>(null)
 
   const kindDef = SOURCE_KINDS.find((k) => k.value === kind) ?? SOURCE_KINDS[0]
   const doc = kind === "SOURCE_KIND_DOCUMENT"
+  const tabularKind = kind === "SOURCE_KIND_TABULAR"
   const needsLLM = kindDef.needsLLM
   const hasPayload = inputMode === "upload" ? files.length > 0 : pasteText.trim().length > 0
+  const succeededJobs = useMemo(() => jobs.filter((j) => j.job.state === "JOB_STATE_SUCCEEDED"), [jobs])
+  const knownParsed = useMemo(() => parseKnownEntities(knownEntitiesText), [knownEntitiesText])
+  const advancedCount =
+    (knownParsed.items.length > 0 ? 1 : 0) +
+    (baseJobId ? 1 : 0) +
+    (reuseAcrossOntology ? 1 : 0) +
+    (ocrMixedMedia ? 1 : 0) +
+    (tabularSheet.trim() || tabularHeaderRow.trim() || tabularAutoHeader || tabularFillMerged ? 1 : 0)
 
   const pickFiles = (fs: File[]) => {
     if (!fs.length) return
@@ -474,6 +532,11 @@ function NewJobComposer({
         toast.error(`Ontology: ${(x as Error).message}`)
         return
       }
+    }
+
+    if (knownParsed.error) {
+      toast.error(`Known entities: ${knownParsed.error}`)
+      return
     }
 
     const uploadFiles: File[] =
@@ -520,6 +583,25 @@ function NewJobComposer({
       }
       if (models.llm || models.embedder) req.models = models
       if (doc && all) req.review = { enabled: true, all_inferred: true }
+      if (knownParsed.items.length > 0) req.known_entities = knownParsed.items
+      if (baseJobId) req.base_job_id = baseJobId
+      if (reuseAcrossOntology) req.reuse_across_ontology = true
+      if (ocrMixedMedia) req.ocr_mixed_media = true
+
+      const tabular: TabularOptions = {}
+      if (tabularSheet.trim()) tabular.sheet = tabularSheet.trim()
+      if (tabularHeaderRow.trim() !== "") {
+        const parsedRow = Number(tabularHeaderRow.trim())
+        if (!Number.isInteger(parsedRow) || parsedRow < 0) {
+          toast.error("Header row must be a non-negative integer")
+          setProgress(null)
+          return
+        }
+        tabular.header_row = parsedRow
+      }
+      if (tabularAutoHeader) tabular.auto_header = true
+      if (tabularFillMerged) tabular.fill_merged = true
+      if (Object.keys(tabular).length > 0) req.tabular = tabular
 
       const job = await api.create(req)
       setFiles([])
@@ -674,7 +756,7 @@ function NewJobComposer({
                   Drop <span className="font-mono text-foreground">{kindDef.exts}</span> or click to browse
                 </div>
               )}
-              <input ref={fileInput} type="file" multiple hidden onChange={(e) => pickFiles([...(e.target.files ?? [])])} />
+              <input ref={fileInput} type="file" accept={UPLOAD_ACCEPT} multiple hidden onChange={(e) => pickFiles([...(e.target.files ?? [])])} />
             </div>
           ) : (
             <div className="grid gap-2.5">
@@ -827,6 +909,162 @@ function NewJobComposer({
           )}
         </div>
       )}
+
+      {/* 5. Advanced / v0.11 Options */}
+      <div className="rounded-lg border bg-card">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <ChevronDown className={cn("size-3.5 transition-transform", !showAdvanced && "-rotate-90")} />
+            Advanced / v0.11 Options
+          </span>
+          {advancedCount > 0 && (
+            <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-foreground">{advancedCount} active</span>
+          )}
+        </button>
+
+        {(showAdvanced || tabularKind) && (
+          <div className="grid gap-4 border-t p-3.5">
+            {showAdvanced && (
+              <>
+                {/* Known Entities */}
+                <div className="grid gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label htmlFor="known-entities" className="text-xs font-medium text-foreground">
+                      Known Entities
+                    </Label>
+                    <div className="flex items-center gap-1.5">
+                      {knownEntitiesText.trim() && (
+                        <span className={cn("font-mono text-[11px]", knownParsed.error ? "text-destructive" : "text-emerald-600")}>
+                          {knownParsed.error ? knownParsed.error : `${knownParsed.items.length} entities`}
+                        </span>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={() => knownFileInput.current?.click()}
+                      >
+                        <Upload className="size-3" />
+                        Load .json
+                      </Button>
+                      {knownEntitiesText && (
+                        <button
+                          type="button"
+                          onClick={() => setKnownEntitiesText("")}
+                          className="text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <input
+                        ref={knownFileInput}
+                        type="file"
+                        accept=".json,application/json"
+                        hidden
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0]
+                          e.target.value = ""
+                          if (!f) return
+                          setKnownEntitiesText(await f.text())
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <Textarea
+                    id="known-entities"
+                    spellCheck={false}
+                    value={knownEntitiesText}
+                    onChange={(e) => setKnownEntitiesText(e.target.value)}
+                    placeholder='[{"type": "Person", "name": "Alice Chen", "aliases": ["Alice"]}]'
+                    className="h-24 font-mono text-xs leading-relaxed"
+                  />
+                </div>
+
+                {/* Base Job & Reuse + OCR */}
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs text-muted-foreground">Base Job</Label>
+                    <Select value={baseJobId || "__none__"} onValueChange={(v) => setBaseJobId(v === "__none__" ? "" : v)}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="None" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__" className="text-xs text-muted-foreground">
+                          None
+                        </SelectItem>
+                        {succeededJobs.map((s) => (
+                          <SelectItem key={s.job.id} value={s.job.id} className="text-xs">
+                            {s.sources.join(", ") || s.job.id.slice(0, 8)} ({s.job.id.slice(0, 8)})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-wrap items-end gap-4 pb-1">
+                    <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                      <Checkbox checked={reuseAcrossOntology} onCheckedChange={(v) => setReuseAcrossOntology(v === true)} />
+                      <span>Reuse across ontology</span>
+                    </Label>
+                    <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                      <Checkbox checked={ocrMixedMedia} onCheckedChange={(v) => setOcrMixedMedia(v === true)} />
+                      <span>Mixed-media OCR</span>
+                    </Label>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Spreadsheet Options */}
+            <div className="grid gap-2.5 rounded-md border bg-muted/20 p-3">
+              <span className="text-xs font-medium text-foreground">Spreadsheet Options</span>
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px_auto]">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="tab-sheet" className="text-xs text-muted-foreground">
+                    Sheet
+                  </Label>
+                  <Input
+                    id="tab-sheet"
+                    value={tabularSheet}
+                    onChange={(e) => setTabularSheet(e.target.value)}
+                    placeholder="* for all sheets"
+                    className="h-8 bg-background font-mono text-xs"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="tab-header-row" className="text-xs text-muted-foreground">
+                    Header row
+                  </Label>
+                  <Input
+                    id="tab-header-row"
+                    type="number"
+                    min={0}
+                    value={tabularHeaderRow}
+                    onChange={(e) => setTabularHeaderRow(e.target.value)}
+                    placeholder="0"
+                    className="h-8 bg-background font-mono text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap items-end gap-4 pb-1">
+                  <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                    <Checkbox checked={tabularAutoHeader} onCheckedChange={(v) => setTabularAutoHeader(v === true)} />
+                    <span>Auto-detect header</span>
+                  </Label>
+                  <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                    <Checkbox checked={tabularFillMerged} onCheckedChange={(v) => setTabularFillMerged(v === true)} />
+                    <span>Fill merged cells</span>
+                  </Label>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {progress && (
         <div className="grid gap-1.5">

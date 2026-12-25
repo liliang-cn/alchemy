@@ -54,6 +54,18 @@ func TestAClaimRendersAsOneLineAnAgentCanPutInAContextPack(t *testing.T) {
 			Chunk: -1, Producer: alchemy.ProducerHuman,
 		}),
 		want: "a -[R]-> b (stated, human)",
+	}, {
+		name: "temporal bounds and verbatim quote are rendered when present",
+		claim: func() Claim {
+			c := NewClaim(Endpoint{ID: "e1", Name: "SuperAI"}, Endpoint{ID: "e2", Name: "CortexDB"}, "USES", alchemy.Provenance{
+				Source: "architecture.pdf", Chunk: 2, Producer: alchemy.ProducerLLMExtract,
+				Quote: "SuperAI uses CortexDB.",
+			})
+			c.ValidFrom = "2024-01-01"
+			c.ValidTo = "2026-01-01"
+			return c
+		}(),
+		want: `SuperAI -[USES]-> CortexDB (inferred, llm-extract, valid_from 2024-01-01, valid_to 2026-01-01) [architecture.pdf#2] quote="SuperAI uses CortexDB."`,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.claim.String(); got != tc.want {

@@ -197,3 +197,57 @@ func textLine(s string) string { return "BT\n/F1 12 Tf\n(" + s + ") Tj\nET\n" }
 // brokenPageContent is a content stream the interpreter cannot run: Tj with no
 // operand. A real file gets this way by being truncated mid-stream.
 const brokenPageContent = "BT\n/F1 12 Tf\nTj\nET\n"
+
+// multiPageScanSpec describes one page in a multi-page scanned/text PDF fixture.
+type multiPageScanSpec struct {
+	text   string // if non-empty and width==0, text-only page
+	width  int    // if > 0, embeds a FlateDecode grayscale image of width x height
+	height int
+}
+
+// multiPageMixedScanPDF builds a PDF combining text pages and FlateDecode
+// scanned/mixed pages so concurrent multi-page OCR tests can identify each
+// page deterministically by image dimensions.
+func multiPageMixedScanPDF(specs []multiPageScanSpec) []byte {
+	var b pdfBuilder
+	b.add("<< /Type /Catalog /Pages 2 0 R >>")
+	// Placeholder for Pages object (obj 2); replaced after all pages are added.
+	b.add("")
+	var kids []string
+	for _, s := range specs {
+		if s.width > 0 {
+			samples := make([]byte, s.width*s.height)
+			for i := range samples {
+				samples[i] = byte((i + s.width) % 251)
+			}
+			var z bytes.Buffer
+			zw := zlib.NewWriter(&z)
+			zw.Write(samples)
+			zw.Close()
+
+			pageObj := len(b.objs) + 1
+			contentObj := pageObj + 1
+			imgObj := pageObj + 2
+			kids = append(kids, fmt.Sprintf("%d 0 R", pageObj))
+			b.add(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"+
+				" /Contents %d 0 R /Resources << /XObject << /Im0 %d 0 R >> >> >>", contentObj, imgObj))
+			content := "q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n"
+			if s.text != "" {
+				content = fmt.Sprintf("BT\n/F1 12 Tf\n(%s) Tj\nET\n", s.text) + content
+			}
+			b.addStream("", []byte(content))
+			b.addStream(fmt.Sprintf(
+				" /Type /XObject /Subtype /Image /Width %d /Height %d"+
+					" /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", s.width, s.height), z.Bytes())
+		} else {
+			pageObj := len(b.objs) + 1
+			contentObj := pageObj + 1
+			kids = append(kids, fmt.Sprintf("%d 0 R", pageObj))
+			b.add(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"+
+				" /Contents %d 0 R /Resources << >> >>", contentObj))
+			b.addStream("", []byte(textLine(s.text)))
+		}
+	}
+	b.objs[1] = []byte(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(specs)))
+	return b.build("")
+}

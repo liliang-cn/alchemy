@@ -180,55 +180,104 @@ export function OntologyEditor({ value, part, onChange }: Props) {
                 </Button>
               </div>
               <div className="grid gap-1.5">
-                {(vocab?.entities ?? []).map((ent, idx) => (
-                  <div key={idx} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 rounded-md border bg-muted/25 p-1.5">
-                    <Input
-                      value={ent.name}
-                      placeholder="Type name"
-                      onChange={(e) =>
-                        updateEntities((list) => {
-                          list[idx] = { ...list[idx], name: e.target.value }
-                          return list
-                        })
-                      }
-                      className="h-7 bg-background text-xs font-medium"
-                    />
-                    <Input
-                      value={(ent.attributes ?? []).join(", ")}
-                      placeholder="attributes"
-                      onChange={(e) =>
-                        updateEntities((list) => {
-                          const next = { ...list[idx], attributes: splitCSV(e.target.value) }
-                          if (!next.attributes) delete next.attributes
-                          list[idx] = next
-                          return list
-                        })
-                      }
-                      className="h-7 bg-background text-xs"
-                    />
-                    <Input
-                      value={(ent.examples ?? []).join(", ")}
-                      placeholder="examples"
-                      onChange={(e) =>
-                        updateEntities((list) => {
-                          const next = { ...list[idx], examples: splitCSV(e.target.value) }
-                          if (!next.examples) delete next.examples
-                          list[idx] = next
-                          return list
-                        })
-                      }
-                      className="h-7 bg-background text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateEntities((list) => list.filter((_, i) => i !== idx))}
-                      className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      aria-label="Remove entity"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
-                ))}
+                {(vocab?.entities ?? []).map((ent, idx) => {
+                  const selfLower = ent.name.trim().toLowerCase()
+                  const currentSupers = ent.supers ?? []
+                  const parentCandidates = [
+                    ...new Set([
+                      ...entityNames.filter((n) => n.trim().toLowerCase() !== selfLower),
+                      ...currentSupers.filter((n) => n.trim().toLowerCase() !== selfLower),
+                    ]),
+                  ]
+                  const toggleSuper = (parent: string) =>
+                    updateEntities((list) => {
+                      const prev = list[idx].supers ?? []
+                      const has = prev.some((s) => s.toLowerCase() === parent.toLowerCase())
+                      const nextSupers = has
+                        ? prev.filter((s) => s.toLowerCase() !== parent.toLowerCase())
+                        : [...prev, parent]
+                      const next: OntologyEntity = { ...list[idx] }
+                      if (nextSupers.length) next.supers = nextSupers
+                      else delete next.supers
+                      list[idx] = next
+                      return list
+                    })
+
+                  return (
+                    <div key={idx} className="grid gap-1.5 rounded-md border bg-muted/25 p-1.5">
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5">
+                        <Input
+                          value={ent.name}
+                          placeholder="Type name"
+                          onChange={(e) =>
+                            updateEntities((list) => {
+                              list[idx] = { ...list[idx], name: e.target.value }
+                              return list
+                            })
+                          }
+                          className="h-7 bg-background text-xs font-medium"
+                        />
+                        <Input
+                          value={(ent.attributes ?? []).join(", ")}
+                          placeholder="attributes"
+                          onChange={(e) =>
+                            updateEntities((list) => {
+                              const next = { ...list[idx], attributes: splitCSV(e.target.value) }
+                              if (!next.attributes) delete next.attributes
+                              list[idx] = next
+                              return list
+                            })
+                          }
+                          className="h-7 bg-background text-xs"
+                        />
+                        <Input
+                          value={(ent.examples ?? []).join(", ")}
+                          placeholder="examples"
+                          onChange={(e) =>
+                            updateEntities((list) => {
+                              const next = { ...list[idx], examples: splitCSV(e.target.value) }
+                              if (!next.examples) delete next.examples
+                              list[idx] = next
+                              return list
+                            })
+                          }
+                          className="h-7 bg-background text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => updateEntities((list) => list.filter((_, i) => i !== idx))}
+                          className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          aria-label="Remove entity"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                      {parentCandidates.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 px-0.5">
+                          <span className="mr-0.5 font-mono text-[10px] text-muted-foreground">extends</span>
+                          {parentCandidates.map((parent) => {
+                            const active = currentSupers.some((s) => s.toLowerCase() === parent.toLowerCase())
+                            return (
+                              <button
+                                key={parent}
+                                type="button"
+                                onClick={() => toggleSuper(parent)}
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                                  active
+                                    ? "border-foreground bg-foreground text-background"
+                                    : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                                )}
+                              >
+                                {parent}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </div>
 

@@ -103,10 +103,20 @@ func (l *Loader) Claims(ctx context.Context, load, id string) ([]recall.Claim, e
 		return nil, fmt.Errorf("cortexdb: endpoints of %q in load %q: %w", id, load, err)
 	}
 
+	pre := l.opts.ReservedPrefix
 	var out []recall.Claim
 	for _, e := range edges {
-		for _, p := range provenancesOf(e.Properties, l.opts.ReservedPrefix) {
-			out = append(out, recall.NewClaim(named[e.FromNodeID], named[e.ToNodeID], e.EdgeType, p))
+		validFrom := prop(e.Properties, pre+keyValidFrom)
+		validTo := prop(e.Properties, pre+keyValidTo)
+		flatQuote := prop(e.Properties, pre+keyQuote)
+		for _, p := range provenancesOf(e.Properties, pre) {
+			c := recall.NewClaim(named[e.FromNodeID], named[e.ToNodeID], e.EdgeType, p)
+			if c.Quote == "" {
+				c.Quote = flatQuote
+			}
+			c.ValidFrom = validFrom
+			c.ValidTo = validTo
+			out = append(out, c)
 		}
 	}
 	// Ordered by type, then object, then subject, then source and chunk — the

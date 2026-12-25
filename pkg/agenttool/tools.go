@@ -163,6 +163,9 @@ func (g *Graph) describe() Tool {
 					fmt.Fprintf(&b, " %s", m)
 				}
 				b.WriteString("\n")
+				if p.Quote != "" {
+					fmt.Fprintf(&b, "quote: %q\n", p.Quote)
+				}
 				return b.String(), nil
 			})
 		},
@@ -286,6 +289,9 @@ func (g *Graph) cite() Tool {
 					return "that citation does not resolve in this load, so do not treat it as evidence", nil
 				case err != nil:
 					return nil, err
+				}
+				if c.Locator != "" {
+					return fmt.Sprintf("%s (%s, bytes %d-%d):\n%s", c.Source, c.Locator, c.Start, c.End, c.Text), nil
 				}
 				return fmt.Sprintf("%s bytes %d-%d:\n%s", c.Source, c.Start, c.End, c.Text), nil
 			})

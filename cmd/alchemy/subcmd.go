@@ -36,39 +36,45 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 	embModel := fs.String("embed-model", "", "optional embedding model name")
 	embKeyFile := fs.String("embed-key-file", "", "file containing the embedding API key")
 	knownPath := fs.String("known-entities", "", "path to JSON file containing known canonical entities")
+	mappingPath := fs.String("mapping", "", "path to tabular Mapping JSON file for deterministic CSV/XLSX ingestion")
 	sheetFlag := fs.String("sheet", "", "xlsx worksheet name, comma-separated list, or * for all sheets")
 	headerRowFlag := fs.Int("header-row", 0, "1-indexed header row number for tabular sources")
 	autoHeaderFlag := fs.Bool("auto-header", false, "auto-detect header row in tabular sources with title banners")
 	fillMergedFlag := fs.Bool("fill-merged", false, "propagate top-left values across merged cells in xlsx sheets")
 	ocrMixedFlag := fs.Bool("ocr-mixed", false, "run OCR on images embedded inside text-layer documents")
+	manifestPath := fs.String("manifest", "", "path to incremental manifest JSON (tracks SHA-256 hashes and reuses prior results)")
 	outPath := fs.String("out", "", "write result JSON to this file instead of stdout")
 
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("alchemy run: pass one or more input file paths")
+		return errors.New("alchemy run: pass one or more input file or directory paths")
+	}
+
+	var excludePaths []string
+	excludePaths = append(excludePaths, *outPath, *manifestPath, *ontoPath, *knownPath, *mappingPath)
+	if *manifestPath != "" {
+		excludePaths = append(excludePaths, manifestResultSnapshotPath(*manifestPath))
+	}
+	inputs, err := expandInputs(fs.Args(), *kindFlag, excludePaths...)
+	if err != nil {
+		return err
 	}
 
 	var sources []pipeline.Source
-	inferredPart := ontology.Part("")
-	for _, p := range fs.Args() {
-		path := p
-		k, err := resolveKind(*kindFlag, path)
-		if err != nil {
-			return err
-		}
-		if inferredPart == "" {
-			inferredPart = defaultPartForKind(k)
-		}
+	for _, in := range inputs {
+		path := in.Path
 		sources = append(sources, pipeline.Source{
-			Name: filepath.Base(path),
-			Kind: k,
+			Name: in.Name,
+			Kind: in.Kind,
 			Open: func() (io.ReadCloser, error) { return os.Open(path) },
 		})
 	}
+	inferredPart := inferBatchPart(inputs)
 
 	var onto *ontology.Ontology
+	var ontoHash string
 	if *ontoPath != "" {
 		f, err := os.Open(*ontoPath)
 		if err != nil {
@@ -78,6 +84,62 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		f.Close()
 		if err != nil {
 			return fmt.Errorf("alchemy run: %w", err)
+		}
+		if *manifestPath != "" {
+			ontoHash, err = fileSHA256(*ontoPath)
+			if err != nil {
+				return fmt.Errorf("alchemy run: hash ontology: %w", err)
+			}
+		}
+	}
+
+	var (
+		currentHashes map[string]string
+		baseRes       *alchemy.Result
+	)
+	if *manifestPath != "" {
+		currentHashes, err = hashInputs(inputs)
+		if err != nil {
+			return err
+		}
+		prev, err := loadManifest(*manifestPath)
+		if err != nil {
+			return err
+		}
+		if prev != nil {
+			unchanged, changed, removed, exactMatch := diffManifest(prev, currentHashes, ontoHash)
+			if prevRes, ok := loadManifestPreviousResult(prev); ok {
+				if exactMatch {
+					raw, err := writeResultOutput(*prevRes, *outPath, stdout)
+					if err != nil {
+						return err
+					}
+					if *outPath != "" {
+						resPath, err := filepath.Abs(*outPath)
+						if err != nil {
+							resPath = *outPath
+						}
+						prev.ResultPath = resPath
+						_ = saveManifest(*manifestPath, *prev)
+					} else if prev.ResultPath == "" {
+						snap := manifestResultSnapshotPath(*manifestPath)
+						if abs, err := filepath.Abs(snap); err == nil {
+							snap = abs
+						}
+						if err := os.WriteFile(snap, raw, 0o644); err == nil {
+							prev.ResultPath = snap
+							_ = saveManifest(*manifestPath, *prev)
+						}
+					}
+					fmt.Fprintf(stderr, "alchemy run: %d entities, %d relations (%d deterministic, %d inferred), %d violations, %d conflicts, %d proposals [reused from manifest]\n",
+						prevRes.Counts.Entities, prevRes.Counts.Relations, prevRes.Counts.Deterministic, prevRes.Counts.Inferred,
+						prevRes.Counts.Violations, prevRes.Counts.Conflicts, len(prevRes.Proposals))
+					return nil
+				}
+				baseRes = prevRes
+				fmt.Fprintf(stderr, "alchemy run: manifest loaded (%d unchanged, %d changed/added, %d removed)\n",
+					unchanged, changed, removed)
+			}
 		}
 	}
 
@@ -128,13 +190,28 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}
 
+	var tabMapping *tabular.Mapping
+	if *mappingPath != "" {
+		raw, err := os.ReadFile(*mappingPath)
+		if err != nil {
+			return fmt.Errorf("alchemy run: read mapping: %w", err)
+		}
+		var m tabular.Mapping
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return fmt.Errorf("alchemy run: parse mapping: %w", err)
+		}
+		tabMapping = &m
+	}
+
 	res, err := pipeline.Run(context.Background(), pipeline.Request{
 		Sources:       sources,
 		Ontology:      onto,
 		Part:          part,
 		Models:        models,
 		KnownEntities: known,
+		Base:          baseRes,
 		OCRMixedMedia: *ocrMixedFlag,
+		Mapping:       tabMapping,
 		Tabular: tabular.Options{
 			Sheet:      *sheetFlag,
 			HeaderRow:  *headerRowFlag,
@@ -153,17 +230,30 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}
 
-	raw, err := json.MarshalIndent(res, "", "  ")
+	raw, err := writeResultOutput(res, *outPath, stdout)
 	if err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
-	if *outPath != "" {
-		if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
-			return fmt.Errorf("alchemy run: write %s: %w", *outPath, err)
+
+	if *manifestPath != "" && !held {
+		resPath := *outPath
+		if resPath == "" {
+			resPath = manifestResultSnapshotPath(*manifestPath)
+			if err := os.WriteFile(resPath, raw, 0o644); err != nil {
+				return fmt.Errorf("alchemy run: write manifest snapshot %s: %w", resPath, err)
+			}
 		}
-	} else if _, err := stdout.Write(raw); err != nil {
-		return err
+		if abs, err := filepath.Abs(resPath); err == nil {
+			resPath = abs
+		}
+		if err := saveManifest(*manifestPath, runManifest{
+			Version:      1,
+			OntologyHash: ontoHash,
+			ResultPath:   resPath,
+			Files:        currentHashes,
+		}); err != nil {
+			return err
+		}
 	}
 
 	fmt.Fprintf(stderr, "alchemy run: %d entities, %d relations (%d deterministic, %d inferred), %d violations, %d conflicts, %d proposals",

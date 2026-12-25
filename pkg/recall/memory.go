@@ -109,12 +109,15 @@ func (r *resultReader) Claims(_ context.Context, load, id string) ([]Claim, erro
 		if rel.From != id && rel.To != id {
 			continue
 		}
-		out = append(out, NewClaim(
+		c := NewClaim(
 			Endpoint{ID: rel.From, Name: nameOf(rel.From)},
 			Endpoint{ID: rel.To, Name: nameOf(rel.To)},
 			rel.Type,
 			rel.Provenance,
-		))
+		)
+		c.ValidFrom = rel.ValidFrom
+		c.ValidTo = rel.ValidTo
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Type != out[j].Type {
@@ -146,11 +149,12 @@ func (r *resultReader) Cite(_ context.Context, load, source string, index int) (
 		return Citation{}, ErrNoCitation
 	}
 	return Citation{
-		Source: c.Source,
-		Index:  c.Index,
-		Start:  c.Start,
-		End:    c.End,
-		Text:   c.Text,
+		Source:  c.Source,
+		Index:   c.Index,
+		Start:   c.Start,
+		End:     c.End,
+		Locator: c.Locator,
+		Text:    c.Text,
 	}, nil
 }
 

@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +15,7 @@ import (
 
 	"github.com/liliang-cn/alchemy/mcp"
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
+	"github.com/liliang-cn/alchemy/pkg/diff"
 	"github.com/liliang-cn/alchemy/pkg/recall"
 )
 
@@ -65,6 +70,7 @@ func TestTheEightQuestionsAreOffered(t *testing.T) {
 	for _, want := range []string{
 		"graph_find", "graph_types", "graph_of_type", "graph_describe",
 		"graph_claims", "graph_contributors", "graph_cite", "graph_open_questions",
+		"graph_diff",
 	} {
 		tool, ok := got[want]
 		if !ok {
@@ -81,8 +87,8 @@ func TestTheEightQuestionsAreOffered(t *testing.T) {
 			t.Errorf("%s is not declared read-only", want)
 		}
 	}
-	if len(res.Tools) != 8 {
-		t.Errorf("%d tools offered, want 8", len(res.Tools))
+	if len(res.Tools) != 9 {
+		t.Errorf("%d tools offered, want 9", len(res.Tools))
 	}
 }
 
@@ -312,5 +318,163 @@ func TestGroundingRulesPromptAndServeResult(t *testing.T) {
 	tc, ok := pr.Messages[0].Content.(*sdk.TextContent)
 	if !ok || !strings.Contains(tc.Text, "[source#chunk]") {
 		t.Fatalf("unexpected prompt content: %#v", pr.Messages[0].Content)
+	}
+}
+
+func TestGraphClaimsAndCiteSurfaceEvidenceFieldsOverMCP(t *testing.T) {
+	res := alchemy.Result{
+		Job: "job-ev",
+		Entities: []alchemy.Entity{
+			{ID: "p1", Type: "Person", Name: "Alice", Provenance: alchemy.Provenance{Source: "bio.pdf", Chunk: 0, Producer: alchemy.ProducerLLMExtract}},
+			{ID: "o1", Type: "Org", Name: "Halcyon", Provenance: alchemy.Provenance{Source: "bio.pdf", Chunk: 0, Producer: alchemy.ProducerLLMExtract}},
+		},
+		Relations: []alchemy.Relation{
+			{
+				From: "p1", To: "o1", Type: "WORKS_FOR",
+				ValidFrom: "2024-01-01", ValidTo: "2026-01-01",
+				Provenance: alchemy.Provenance{
+					Source: "bio.pdf", Chunk: 0, Producer: alchemy.ProducerLLMExtract,
+					Quote: "Alice worked at Halcyon from 2024 to 2026.",
+				},
+			},
+		},
+		Chunks: []alchemy.Chunk{
+			{Index: 0, Source: "bio.pdf", Locator: "page 2", Start: 10, End: 52, Text: "Alice worked at Halcyon from 2024 to 2026."},
+		},
+	}
+	server, _ := mcp.ServeResult(res, "")
+	ct, st := sdk.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := server.Connect(ctx, st, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer cs.Close()
+
+	claimsOut, isErr := callTool(t, cs, "graph_claims", map[string]any{"id": "p1"})
+	if isErr {
+		t.Fatalf("graph_claims error: %s", claimsOut)
+	}
+	for _, want := range []string{"valid_from 2024-01-01", "valid_to 2026-01-01", `quote="Alice worked at Halcyon from 2024 to 2026."`} {
+		if !strings.Contains(claimsOut, want) {
+			t.Errorf("graph_claims missing %q: %s", want, claimsOut)
+		}
+	}
+
+	citeOut, isErr := callTool(t, cs, "graph_cite", map[string]any{"source": "bio.pdf", "chunk": 0})
+	if isErr {
+		t.Fatalf("graph_cite error: %s", citeOut)
+	}
+	if !strings.Contains(citeOut, "page 2") {
+		t.Errorf("graph_cite missing locator: %s", citeOut)
+	}
+}
+
+func TestGraphDiffComparesFilesAndJobs(t *testing.T) {
+	v1 := alchemy.Result{
+		Job: "job-1",
+		Entities: []alchemy.Entity{
+			{ID: "e1", Type: "Service", Name: "Gateway", Attributes: map[string]any{"port": "80"}},
+			{ID: "e2", Type: "Service", Name: "Legacy"},
+		},
+		Relations: []alchemy.Relation{
+			{From: "e1", To: "e2", Type: "CALLS"},
+		},
+	}
+	v2 := alchemy.Result{
+		Job: "job-2",
+		Entities: []alchemy.Entity{
+			{ID: "e1", Type: "Service", Name: "Edge Gateway", Attributes: map[string]any{"port": "443"}},
+			{ID: "e3", Type: "Database", Name: "Postgres"},
+		},
+		Relations: []alchemy.Relation{
+			{From: "e1", To: "e3", Type: "STORES_IN", ValidFrom: "2026-01-01"},
+		},
+	}
+
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.json")
+	headPath := filepath.Join(dir, "head.json")
+	b1, _ := json.Marshal(v1)
+	b2, _ := json.Marshal(v2)
+	if err := os.WriteFile(basePath, b1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(headPath, b2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret-tok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/jobs/job-1/result":
+			w.Write(b1)
+		case "/v1/jobs/job-2/result":
+			w.Write(b2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	server, _ := mcp.ServeWithOptions(&store{}, "ld-1", mcp.Options{
+		AlchemyHTTP: srv.URL,
+		Token:       "secret-tok",
+		HTTPClient:  srv.Client(),
+	})
+	ct, st := sdk.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := server.Connect(ctx, st, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer cs.Close()
+
+	// File diff (text format)
+	out, isErr := callTool(t, cs, "graph_diff", map[string]any{
+		"base_file": basePath,
+		"head_file": headPath,
+	})
+	if isErr {
+		t.Fatalf("graph_diff files error: %s", out)
+	}
+	for _, want := range []string{"+1 added, -1 removed, ~1 changed", "+ entity e3", "- entity e2", "~ entity e1", "+ relation e1 -[STORES_IN]-> e3", "valid_from 2026-01-01"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("graph_diff text output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Job diff (JSON format)
+	jsonOut, isErr := callTool(t, cs, "graph_diff", map[string]any{
+		"base_job_id": "job-1",
+		"head_job_id": "job-2",
+		"format":      "json",
+	})
+	if isErr {
+		t.Fatalf("graph_diff jobs error: %s", jsonOut)
+	}
+	var got diff.Result
+	if err := json.Unmarshal([]byte(jsonOut), &got); err != nil {
+		t.Fatalf("graph_diff JSON unmarshal: %v\n%s", err, jsonOut)
+	}
+	if got.Summary.AddedEntities != 1 || got.Summary.RemovedEntities != 1 || got.Summary.ChangedEntities != 1 {
+		t.Errorf("unexpected summary: %+v", got.Summary)
+	}
+
+	// Missing arguments return tool error
+	errOut, isErr := callTool(t, cs, "graph_diff", map[string]any{})
+	if !isErr || !strings.Contains(errOut, "missing base snapshot") {
+		t.Errorf("expected error for missing args, got isErr=%v out=%q", isErr, errOut)
 	}
 }

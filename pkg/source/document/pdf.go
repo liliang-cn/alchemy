@@ -7,10 +7,29 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	pdflib "github.com/ledongthuc/pdf"
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 )
+
+const defaultPDFOCRConcurrency = 4
+
+// pdfPagePlan holds the sequentially extracted state of one PDF page before
+// bounded-concurrent OCR runs, plus the OCR outcome written by its worker.
+type pdfPagePlan struct {
+	hasText      bool
+	baseText     string
+	unreadReason string
+
+	needsOCR bool
+	mixed    bool
+	img      pageImage
+
+	called  bool
+	ocrText string
+	ocrErr  error
+}
 
 // readPDF extracts a PDF's text page by page.
 //
@@ -43,38 +62,103 @@ func readPDF(ctx context.Context, source string, r io.Reader, opts Options) (Res
 		return Result{}, fmt.Errorf("read %s: %w", source, err)
 	}
 
+	// Phase 1: walk pdflib.Reader and jpegFinder sequentially — neither is
+	// goroutine-safe — extracting text layers and any page images needing OCR.
 	jpegs := &jpegFinder{f: f, size: size}
-	var res Result
-	var pageEntries []Page
-	calls := 0
+	plans := make([]pdfPagePlan, pageCount)
+	var ocrJobs []int
 	for i := 1; i <= pageCount; i++ {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
+		p := &plans[i-1]
 		text, perr := pageText(doc, i)
 		switch {
 		case perr != nil:
 			// A page whose content stream will not parse is a different fact
 			// from a page with no text on it, and OCR is the answer to the
 			// second one only. Saying which is what makes the report useful.
-			res.unread(source, i, "page could not be parsed: "+perr.Error())
+			p.unreadReason = "page could not be parsed: " + perr.Error()
 		case strings.TrimSpace(text) != "":
+			p.hasText = true
+			p.baseText = text
 			if opts.OCRMixedMedia && pageHasImage(doc, i) {
-				if extra, ok := ocrMixedPDFPage(ctx, &res, source, i, doc, jpegs, opts.OCR, &calls); ok {
-					text = strings.TrimRight(text, "\n") + "\n\n" + extra
+				preparePDFPageOCR(p, doc, i, jpegs, opts.OCR, true)
+				if p.needsOCR {
+					ocrJobs = append(ocrJobs, i-1)
 				}
 			}
-			pageEntries = append(pageEntries, Page{
-				Locator: fmt.Sprintf("page %d", i),
-				Text:    text,
-			})
 		default:
-			if recognised, ok := ocrPage(ctx, &res, source, i, doc, jpegs, opts.OCR, &calls); ok {
+			preparePDFPageOCR(p, doc, i, jpegs, opts.OCR, false)
+			if p.needsOCR {
+				ocrJobs = append(ocrJobs, i-1)
+			}
+		}
+	}
+
+	// Phase 2: fan out only the OCR network calls across a bounded worker pool.
+	// Each worker writes exclusively to plans[idx], so assembly stays race-free
+	// and deterministic in exact page order.
+	if len(ocrJobs) > 0 {
+		if err := runPDFOCRJobs(ctx, plans, ocrJobs, opts.OCR, opts.OCRConcurrency); err != nil {
+			return Result{}, err
+		}
+	}
+
+	// Phase 3: assemble text, page locators, Unread, and ModelCalls in exact
+	// page order.
+	var res Result
+	var pageEntries []Page
+	calls := 0
+	for i := range plans {
+		p := &plans[i]
+		pageNum := i + 1
+		if p.unreadReason != "" {
+			res.unread(source, pageNum, p.unreadReason)
+			if p.hasText {
 				pageEntries = append(pageEntries, Page{
-					Locator: fmt.Sprintf("page %d", i),
-					Text:    recognised,
+					Locator: fmt.Sprintf("page %d", pageNum),
+					Text:    p.baseText,
 				})
 			}
+			continue
+		}
+		if p.needsOCR {
+			if p.called {
+				calls++
+			}
+			if p.mixed {
+				text := p.baseText
+				switch {
+				case p.ocrErr != nil:
+					res.unread(source, pageNum, "page has embedded images and OCR failed: "+p.ocrErr.Error())
+				case strings.TrimSpace(p.ocrText) != "":
+					text = strings.TrimRight(text, "\n") + "\n\n" + p.ocrText
+				}
+				pageEntries = append(pageEntries, Page{
+					Locator: fmt.Sprintf("page %d", pageNum),
+					Text:    text,
+				})
+			} else {
+				switch {
+				case p.ocrErr != nil:
+					res.unread(source, pageNum, "page has no text layer and OCR failed: "+p.ocrErr.Error())
+				case strings.TrimSpace(p.ocrText) == "":
+					res.unread(source, pageNum, "page has no text layer and OCR returned no text")
+				default:
+					pageEntries = append(pageEntries, Page{
+						Locator: fmt.Sprintf("page %d", pageNum),
+						Text:    p.ocrText,
+					})
+				}
+			}
+			continue
+		}
+		if p.hasText {
+			pageEntries = append(pageEntries, Page{
+				Locator: fmt.Sprintf("page %d", pageNum),
+				Text:    p.baseText,
+			})
 		}
 	}
 	if calls > 0 {
@@ -86,60 +170,67 @@ func readPDF(ctx context.Context, source string, r io.Reader, opts Options) (Res
 	return res, nil
 }
 
-// ocrMixedPDFPage handles embedded images on a PDF page that already has text
-// when opts.OCRMixedMedia is enabled.
-func ocrMixedPDFPage(ctx context.Context, res *Result, source string, page int,
-	doc *pdflib.Reader, jpegs *jpegFinder, ocr alchemy.OCR, calls *int) (string, bool) {
-
+// preparePDFPageOCR extracts a page image sequentially so the OCR call can run
+// concurrently later. A missing model or unextractable image becomes Unread
+// immediately, matching DESIGN.md §5.
+func preparePDFPageOCR(p *pdfPagePlan, doc *pdflib.Reader, page int, jpegs *jpegFinder, ocr alchemy.OCR, mixed bool) {
 	if ocr == nil {
-		res.unread(source, page, "page has embedded images and no OCR model was supplied")
-		return "", false
+		if mixed {
+			p.unreadReason = "page has embedded images and no OCR model was supplied"
+		} else {
+			p.unreadReason = "page has no text layer and no OCR model was supplied"
+		}
+		return
 	}
 	img, err := extractPageImage(doc, page, jpegs)
 	if err != nil {
-		res.unread(source, page, "page has embedded images that could not be given to OCR: "+err.Error())
-		return "", false
+		if mixed {
+			p.unreadReason = "page has embedded images that could not be given to OCR: " + err.Error()
+		} else {
+			p.unreadReason = "page has no text layer and its image could not be given to OCR: " + err.Error()
+		}
+		return
 	}
-	*calls++
-	text, err := ocr.Recognize(ctx, img.data, img.mediaType)
-	if err != nil {
-		res.unread(source, page, "page has embedded images and OCR failed: "+err.Error())
-		return "", false
-	}
-	if strings.TrimSpace(text) == "" {
-		return "", false
-	}
-	return text, true
+	p.needsOCR = true
+	p.mixed = mixed
+	p.img = img
 }
 
-// ocrPage is the whole of DESIGN.md §5 in one function. A page with no text
-// layer has exactly four outcomes and three of them are Unread; none of them is
-// an empty string handed back as if it were the page's text.
-func ocrPage(ctx context.Context, res *Result, source string, page int,
-	doc *pdflib.Reader, jpegs *jpegFinder, ocr alchemy.OCR, calls *int) (string, bool) {
-
-	if ocr == nil {
-		res.unread(source, page, "page has no text layer and no OCR model was supplied")
-		return "", false
+// runPDFOCRJobs executes OCR calls across at most concurrency workers while
+// honouring ctx cancellation.
+func runPDFOCRJobs(ctx context.Context, plans []pdfPagePlan, jobs []int, ocr alchemy.OCR, concurrency int) error {
+	workers := concurrency
+	if workers <= 0 {
+		workers = defaultPDFOCRConcurrency
 	}
-	img, err := extractPageImage(doc, page, jpegs)
-	if err != nil {
-		res.unread(source, page, "page has no text layer and its image could not be given to OCR: "+err.Error())
-		return "", false
+	if workers > len(jobs) {
+		workers = len(jobs)
 	}
-	// The attempt is counted before it is made: a call that failed still cost
-	// the caller a call, and §7.2 says cost is never hidden.
-	*calls++
-	text, err := ocr.Recognize(ctx, img.data, img.mediaType)
-	if err != nil {
-		res.unread(source, page, "page has no text layer and OCR failed: "+err.Error())
-		return "", false
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+dispatch:
+	for _, idx := range jobs {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case sem <- struct{}{}:
+		}
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
+			// The attempt is counted before it is made: a call that failed still
+			// cost the caller a call, and §7.2 says cost is never hidden.
+			p := &plans[idx]
+			p.called = true
+			p.ocrText, p.ocrErr = ocr.Recognize(ctx, p.img.data, p.img.mediaType)
+		}(idx)
 	}
-	if strings.TrimSpace(text) == "" {
-		res.unread(source, page, "page has no text layer and OCR returned no text")
-		return "", false
-	}
-	return text, true
+	wg.Wait()
+	return ctx.Err()
 }
 
 // unread appends one unread page. Locator is a page number because that is what

@@ -105,7 +105,10 @@ func main() {
 	}
 	defer closeIt()
 
-	server, _ := mcp.Serve(reader, loadID)
+	server, _ := mcp.ServeWithOptions(reader, loadID, mcp.Options{
+		AlchemyHTTP: *alchemyHTTP,
+		TokenFile:   *tokenFile,
+	})
 	if *httpAddr != "" {
 		handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
 		mux := http.NewServeMux()
