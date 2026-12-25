@@ -244,6 +244,7 @@ func ResultToProto(r alchemy.Result) *alchemyv1.Result {
 		RuleSets:      Each(r.RuleSets, RuleSetToProto),
 		Supersessions: Each(r.Supersessions, SupersessionToProto),
 		Proposals:     Each(r.Proposals, ProposalToProto),
+		PromptVersion: r.PromptVersion,
 	}
 }
 

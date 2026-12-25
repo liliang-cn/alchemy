@@ -1295,8 +1295,10 @@ type CreateJobRequest struct {
 	// visible and adjustable, and too high costs a rate limit on somebody's
 	// first run, which looks like the service being broken. A caller who knows
 	// what their endpoint is sold with should say so.
-	Concurrency         int32           `protobuf:"varint,8,opt,name=concurrency,proto3" json:"concurrency,omitempty"`
-	KnownEntities       []*KnownEntity  `protobuf:"bytes,9,rep,name=known_entities,json=knownEntities,proto3" json:"known_entities,omitempty"`
+	Concurrency   int32          `protobuf:"varint,8,opt,name=concurrency,proto3" json:"concurrency,omitempty"`
+	KnownEntities []*KnownEntity `protobuf:"bytes,9,rep,name=known_entities,json=knownEntities,proto3" json:"known_entities,omitempty"`
+	// A finished job whose answers are reused for the chunks that have not
+	// changed, if the same model read them with the same prompt.
 	BaseJobId           string          `protobuf:"bytes,10,opt,name=base_job_id,json=baseJobId,proto3" json:"base_job_id,omitempty"`
 	ReuseAcrossOntology bool            `protobuf:"varint,11,opt,name=reuse_across_ontology,json=reuseAcrossOntology,proto3" json:"reuse_across_ontology,omitempty"`
 	OcrMixedMedia       bool            `protobuf:"varint,12,opt,name=ocr_mixed_media,json=ocrMixedMedia,proto3" json:"ocr_mixed_media,omitempty"`
@@ -3365,7 +3367,11 @@ type Result struct {
 	Supersessions []*Supersession `protobuf:"bytes,15,rep,name=supersessions,proto3" json:"supersessions,omitempty"`
 	// The types this corpus used and the ontology does not declare, one per type
 	// rather than one per record.
-	Proposals     []*Proposal `protobuf:"bytes,16,rep,name=proposals,proto3" json:"proposals,omitempty"`
+	Proposals []*Proposal `protobuf:"bytes,16,rep,name=proposals,proto3" json:"proposals,omitempty"`
+	// The version of the prompt the documents were read with; empty when no
+	// document was. A later job given this one as base_job_id reuses its answers
+	// only while the prompt is the same.
+	PromptVersion string `protobuf:"bytes,17,opt,name=prompt_version,json=promptVersion,proto3" json:"prompt_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3510,6 +3516,13 @@ func (x *Result) GetProposals() []*Proposal {
 		return x.Proposals
 	}
 	return nil
+}
+
+func (x *Result) GetPromptVersion() string {
+	if x != nil {
+		return x.PromptVersion
+	}
+	return ""
 }
 
 // StandingRule is one rule of a set: what it is called, and what the model was
@@ -3674,6 +3687,8 @@ type ResultPage struct {
 	RuleSets      []*RuleSet      `protobuf:"bytes,14,rep,name=rule_sets,json=ruleSets,proto3" json:"rule_sets,omitempty"`
 	Supersessions []*Supersession `protobuf:"bytes,17,rep,name=supersessions,proto3" json:"supersessions,omitempty"`
 	Proposals     []*Proposal     `protobuf:"bytes,18,rep,name=proposals,proto3" json:"proposals,omitempty"`
+	// Set on the first page only. See Result.prompt_version.
+	PromptVersion string `protobuf:"bytes,19,opt,name=prompt_version,json=promptVersion,proto3" json:"prompt_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3832,6 +3847,13 @@ func (x *ResultPage) GetProposals() []*Proposal {
 		return x.Proposals
 	}
 	return nil
+}
+
+func (x *ResultPage) GetPromptVersion() string {
+	if x != nil {
+		return x.PromptVersion
+	}
+	return ""
 }
 
 type JobEvent struct {
@@ -5930,7 +5952,7 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x06Unread\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x18\n" +
 	"\alocator\x18\x02 \x01(\tR\alocator\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x8a\x06\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xb1\x06\n" +
 	"\x06Result\x12\x10\n" +
 	"\x03job\x18\x0e \x01(\tR\x03job\x12.\n" +
 	"\bentities\x18\x01 \x03(\v2\x12.alchemy.v1.EntityR\bentities\x122\n" +
@@ -5953,13 +5975,14 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"duplicates\x120\n" +
 	"\trule_sets\x18\f \x03(\v2\x13.alchemy.v1.RuleSetR\bruleSets\x12>\n" +
 	"\rsupersessions\x18\x0f \x03(\v2\x18.alchemy.v1.SupersessionR\rsupersessions\x122\n" +
-	"\tproposals\x18\x10 \x03(\v2\x14.alchemy.v1.ProposalR\tproposals\"6\n" +
+	"\tproposals\x18\x10 \x03(\v2\x14.alchemy.v1.ProposalR\tproposals\x12%\n" +
+	"\x0eprompt_version\x18\x11 \x01(\tR\rpromptVersion\"6\n" +
 	"\fStandingRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04told\x18\x02 \x01(\tR\x04told\"M\n" +
 	"\aRuleSet\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12.\n" +
-	"\x05rules\x18\x02 \x03(\v2\x18.alchemy.v1.StandingRuleR\x05rules\"\xb6\x06\n" +
+	"\x05rules\x18\x02 \x03(\v2\x18.alchemy.v1.StandingRuleR\x05rules\"\xdd\x06\n" +
 	"\n" +
 	"ResultPage\x12\x12\n" +
 	"\x04page\x18\x01 \x01(\x05R\x04page\x12\x12\n" +
@@ -5985,7 +6008,8 @@ const file_alchemy_v1_alchemy_proto_rawDesc = "" +
 	"\x05rules\x18\r \x03(\v2\x16.alchemy.v1.ReviewRuleR\x05rules\x120\n" +
 	"\trule_sets\x18\x0e \x03(\v2\x13.alchemy.v1.RuleSetR\bruleSets\x12>\n" +
 	"\rsupersessions\x18\x11 \x03(\v2\x18.alchemy.v1.SupersessionR\rsupersessions\x122\n" +
-	"\tproposals\x18\x12 \x03(\v2\x14.alchemy.v1.ProposalR\tproposals\"\xd9\x02\n" +
+	"\tproposals\x18\x12 \x03(\v2\x14.alchemy.v1.ProposalR\tproposals\x12%\n" +
+	"\x0eprompt_version\x18\x13 \x01(\tR\rpromptVersion\"\xd9\x02\n" +
 	"\bJobEvent\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12*\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x14.alchemy.v1.JobStateR\x05state\x12\x14\n" +

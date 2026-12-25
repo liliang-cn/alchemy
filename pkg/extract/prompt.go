@@ -198,11 +198,23 @@ func standingAnswers(told []string) string {
 // blind without it — "it runs on node-a" resolves against "## SuperAI" and
 // against nothing else.
 func userPrompt(c alchemy.Chunk) string {
+	return framed(c, fmt.Sprintf("%s%d\n", chunkMarker, c.Index))
+}
+
+// question is userPrompt without the chunk's index, for the cache's address.
+//
+// The index is a label for whoever reads a transcript and says nothing about
+// the text. With it in the address, a paragraph inserted at the top of a
+// document moved every chunk after it to a new address, and the whole document
+// was bought again.
+func question(c alchemy.Chunk) string { return framed(c, "") }
+
+func framed(c alchemy.Chunk, label string) string {
 	var b strings.Builder
 	if c.Source != "" {
 		fmt.Fprintf(&b, "Source: %s\n", c.Source)
 	}
-	fmt.Fprintf(&b, "%s%d\n", chunkMarker, c.Index)
+	b.WriteString(label)
 	if c.Heading != "" {
 		fmt.Fprintf(&b, "Section: %s\n", c.Heading)
 	}

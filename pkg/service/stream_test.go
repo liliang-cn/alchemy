@@ -60,6 +60,7 @@ func TestGetResultRefusesAResultTooLargeForOneMessage(t *testing.T) {
 // page, and no page is anywhere near the 4MB limit.
 func TestStreamResultPagesALargeResult(t *testing.T) {
 	want := graph(20000)
+	want.PromptVersion = "extract/1"
 	cli := dial(t, harness{run: staticResult(want)})
 	src := upload(t, cli, "corpus.md", alchemyv1.SourceKind_SOURCE_KIND_DOCUMENT, []byte("text"))
 	j := create(t, cli, &alchemyv1.CreateJobRequest{SourceIds: []string{src}, Ontology: "crm"})
@@ -84,6 +85,9 @@ func TestStreamResultPagesALargeResult(t *testing.T) {
 			t.Errorf("page number = %d, want %d", page.GetPage(), pages)
 		}
 		if pages == 0 {
+			if page.GetPromptVersion() != want.PromptVersion {
+				t.Errorf("prompt version = %q, want %q", page.GetPromptVersion(), want.PromptVersion)
+			}
 			if page.GetCounts().GetEntities() != int32(len(want.Entities)) {
 				t.Error("the first page has no counts; §5's numbers must arrive before the graph, not after it")
 			}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 	"github.com/liliang-cn/alchemy/pkg/diff"
+	"github.com/liliang-cn/alchemy/pkg/extract"
 	"github.com/liliang-cn/alchemy/pkg/model"
 	"github.com/liliang-cn/alchemy/pkg/ontology"
 	"github.com/liliang-cn/alchemy/pkg/pipeline"
@@ -108,7 +109,15 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 		if prev != nil {
 			unchanged, changed, removed, exactMatch := diffManifest(prev, currentHashes, ontoHash)
+			// Naming no model asks for whatever is there. Naming another one
+			// asks for its reading: the prior result is then at most a base,
+			// whose chunks are reused if the same model read them with
+			// the same prompt.
 			if prevRes, ok := loadManifestPreviousResult(prev); ok {
+				samePrompt := prevRes.PromptVersion == "" || prevRes.PromptVersion == extract.PromptVersion
+				if *llmModel != "" && (prev.Model != *llmModel || !samePrompt) {
+					exactMatch = false
+				}
 				if exactMatch {
 					raw, err := writeResultOutput(*prevRes, *outPath, stdout)
 					if err != nil {
@@ -249,6 +258,7 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		if err := saveManifest(*manifestPath, runManifest{
 			Version:      1,
 			OntologyHash: ontoHash,
+			Model:        *llmModel,
 			ResultPath:   resPath,
 			Files:        currentHashes,
 		}); err != nil {

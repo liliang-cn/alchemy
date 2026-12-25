@@ -17,10 +17,16 @@ type baseIndex struct {
 	relations     map[int][]alchemy.Relation
 	entityTypes   map[string]string
 	ontologies    map[string]bool
+	models        map[string]bool
 }
 
 func newBaseIndex(res *alchemy.Result) *baseIndex {
 	if res == nil || len(res.Chunks) == 0 {
+		return nil
+	}
+	// Answers to another prompt are answers to another question. A result from
+	// before the version was recorded does not say, and is taken as it is.
+	if res.PromptVersion != "" && res.PromptVersion != PromptVersion {
 		return nil
 	}
 	unread := make(map[string]bool, len(res.Unread))
@@ -35,6 +41,13 @@ func newBaseIndex(res *alchemy.Result) *baseIndex {
 		relations:     make(map[int][]alchemy.Relation),
 		entityTypes:   make(map[string]string, len(res.Entities)),
 		ontologies:    make(map[string]bool),
+		models:        make(map[string]bool),
+	}
+	// The records alone cannot say who read a base in which nothing was found.
+	for _, c := range res.ModelCalls {
+		if c.Stage == stage && c.Model != "" {
+			idx.models[c.Model] = true
+		}
 	}
 	for _, c := range res.Chunks {
 		loc := fmt.Sprintf("chunk %d (bytes %d-%d)", c.Index, c.Start, c.End)
@@ -58,6 +71,9 @@ func newBaseIndex(res *alchemy.Result) *baseIndex {
 		if e.Provenance.Ontology != "" {
 			idx.ontologies[e.Provenance.Ontology] = true
 		}
+		if e.Provenance.Model != "" {
+			idx.models[e.Provenance.Model] = true
+		}
 		if e.Provenance.Chunk >= 0 {
 			idx.entities[e.Provenance.Chunk] = append(idx.entities[e.Provenance.Chunk], e)
 		}
@@ -66,6 +82,9 @@ func newBaseIndex(res *alchemy.Result) *baseIndex {
 		if r.Provenance.Ontology != "" {
 			idx.ontologies[r.Provenance.Ontology] = true
 		}
+		if r.Provenance.Model != "" {
+			idx.models[r.Provenance.Model] = true
+		}
 		if r.Provenance.Chunk >= 0 {
 			idx.relations[r.Provenance.Chunk] = append(idx.relations[r.Provenance.Chunk], r)
 		}
@@ -73,6 +92,10 @@ func newBaseIndex(res *alchemy.Result) *baseIndex {
 	return idx
 }
 
+// reuse answers a chunk from the base. An answer is only reused for the model
+// that gave it: a caller who names another model is asking for its reading,
+// and would otherwise get the old one with nothing saying so. A base that does
+// not name its model is taken at its word, as it is for the ontology.
 func (b *baseIndex) reuse(c alchemy.Chunk, opts Options) (chunkOutcome, bool) {
 	baseIdx, ok := b.exactByText[c.Text]
 	if !ok {
@@ -84,7 +107,22 @@ func (b *baseIndex) reuse(c alchemy.Chunk, opts Options) (chunkOutcome, bool) {
 	baseEnts := b.entities[baseIdx]
 	baseRels := b.relations[baseIdx]
 
+	model := opts.LLM.Name()
+	for _, e := range baseEnts {
+		if m := e.Provenance.Model; m != "" && m != model {
+			return chunkOutcome{}, false
+		}
+	}
+	for _, r := range baseRels {
+		if m := r.Provenance.Model; m != "" && m != model {
+			return chunkOutcome{}, false
+		}
+	}
+
 	if len(baseEnts) == 0 && len(baseRels) == 0 {
+		if len(b.models) > 0 && !b.models[model] {
+			return chunkOutcome{}, false
+		}
 		// An empty base chunk is reusable when the base result shares this
 		// ontology (or recorded none) or when cross-ontology reuse is enabled.
 		if !opts.ReuseAcrossOntology && len(b.ontologies) > 0 && !b.ontologies[opts.OntologyID] {

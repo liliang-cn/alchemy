@@ -7,7 +7,8 @@
   },
   "tags": [
     {
-      "name": "Alchemy"
+      "name": "Alchemy",
+      "description": "The google.api.http options below are §6's last paragraph: a REST/JSON\ngateway generated from these same definitions, \"a translation, never a\nsecond source of truth about what the service does\". They are on the RPCs\nrather than in a side-car mapping file because a second document describing\nthe same service drifts, and an annotation that cannot compile without its\nmethod cannot. One RPC is deliberately unannotated; see Review."
     }
   ],
   "schemes": [
@@ -846,7 +847,8 @@
           }
         },
         "base_job_id": {
-          "type": "string"
+          "type": "string",
+          "description": "A finished job whose answers are reused for the chunks that have not\nchanged, if the same model read them with the same prompt."
         },
         "reuse_across_ontology": {
           "type": "boolean"
@@ -1717,6 +1719,10 @@
             "$ref": "#/definitions/v1Proposal"
           },
           "description": "The types this corpus used and the ontology does not declare, one per type\nrather than one per record."
+        },
+        "prompt_version": {
+          "type": "string",
+          "description": "The version of the prompt the documents were read with; empty when no\ndocument was. A later job given this one as base_job_id reuses its answers\nonly while the prompt is the same."
         }
       }
     },
@@ -1837,6 +1843,10 @@
             "type": "object",
             "$ref": "#/definitions/v1Proposal"
           }
+        },
+        "prompt_version": {
+          "type": "string",
+          "description": "Set on the first page only. See Result.prompt_version."
         }
       },
       "description": "ResultPage is one page of a large result (§8.4). The summary rides on the\nfirst page rather than the last: an operator who wants the numbers needed to\ndistrust the graph should get them before deciding whether to read it, not\nafter paying for every entity."

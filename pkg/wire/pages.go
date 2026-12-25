@@ -52,6 +52,7 @@ func Pages(pages []*alchemyv1.ResultPage) (alchemy.Result, error) {
 		if i == 0 {
 			// The summary and the identity ride once, on page zero.
 			out.Job = p.GetJob()
+			out.PromptVersion = p.GetPromptVersion()
 			out.Counts = CountsFromProto(p.GetCounts())
 			out.ModelCalls = Each(p.GetModelCalls(), ModelCallFromProto)
 			out.Unread = Each(p.GetUnread(), UnreadFromProto)

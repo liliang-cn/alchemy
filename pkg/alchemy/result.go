@@ -162,6 +162,10 @@ type Result struct {
 	// vocabulary is a claim about a corpus, and the corpus is what says what
 	// the claim is missing.
 	Proposals []Proposal `json:"proposals,omitempty"`
+	// PromptVersion is the version of the prompt the documents were read with,
+	// and empty when there were none. It is what lets a later run tell whether
+	// it would have asked the same question before it reuses the answers.
+	PromptVersion string `json:"prompt_version,omitempty"`
 	// RuleSets is every standing policy this job's records were extracted
 	// under, each named once. Provenance.RuleSet is a name into it.
 	//
