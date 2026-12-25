@@ -115,18 +115,18 @@ func TestIncrementalBaseReuseSkipsUnchangedChunksAndRemapsProvenance(t *testing.
 				ID: "cluster:superai", Type: "Cluster", Name: "SuperAI",
 				Attributes: map[string]any{"region": "eu"},
 				Aliases:    []string{"SAI"},
-				Provenance: alchemy.Provenance{Source: "v1.md", Chunk: 0, Producer: alchemy.ProducerLLMExtract, Model: "old-model", Ontology: "sds@3", Quote: "SuperAI is a cluster."},
+				Provenance: alchemy.Provenance{Source: "v1.md", Chunk: 0, Producer: alchemy.ProducerLLMExtract, Model: "m", Ontology: "sds@3", Quote: "SuperAI is a cluster."},
 			},
 			{
 				ID: "node:node-a", Type: "Node", Name: "node-a",
-				Provenance: alchemy.Provenance{Source: "v1.md", Chunk: 1, Producer: alchemy.ProducerLLMExtract, Model: "old-model", Ontology: "sds@3"},
+				Provenance: alchemy.Provenance{Source: "v1.md", Chunk: 1, Producer: alchemy.ProducerLLMExtract, Model: "m", Ontology: "sds@3"},
 			},
 		},
 		Relations: []alchemy.Relation{
 			{
 				From: "cluster:superai", To: "node:node-a", Type: "DEPLOYED_ON",
 				ValidFrom:  "2024-01-01",
-				Provenance: alchemy.Provenance{Source: "v1.md", Chunk: 1, Producer: alchemy.ProducerLLMExtract, Model: "old-model", Ontology: "sds@3"},
+				Provenance: alchemy.Provenance{Source: "v1.md", Chunk: 1, Producer: alchemy.ProducerLLMExtract, Model: "m", Ontology: "sds@3"},
 			},
 		},
 	}
@@ -141,7 +141,7 @@ func TestIncrementalBaseReuseSkipsUnchangedChunksAndRemapsProvenance(t *testing.
 
 	// Only chunks 0 and 2 have replies; calling the LLM for chunk 1 would fail!
 	llm := &fakeLLM{
-		name: "new-model",
+		name: "m",
 		replies: map[int]string{
 			0: `{"entities":[{"type":"Node","name":"node-b"}],"relations":[]}`,
 			2: `{"entities":[{"type":"Node","name":"node-c"}],"relations":[{"type":"DEPLOYED_ON","from":"SuperAI","from_type":"Cluster","to":"node-c","to_type":"Node"}]}`,
@@ -180,6 +180,46 @@ func TestIncrementalBaseReuseSkipsUnchangedChunksAndRemapsProvenance(t *testing.
 	// Ensure base slice was not mutated.
 	if base.Entities[0].Provenance.Source != "v1.md" || base.Entities[0].Provenance.Chunk != 0 {
 		t.Errorf("base entity provenance was mutated: %+v", base.Entities[0].Provenance)
+	}
+}
+
+// Naming another model asks for its reading. Both chunks are asked about again:
+// the one the old model found something in, and the one it found empty.
+func TestBaseReuseIsForTheModelThatReadIt(t *testing.T) {
+	chunks := []alchemy.Chunk{
+		{Index: 0, Source: "v1.md", Text: "SuperAI is a cluster.", Strategy: "paragraph"},
+		{Index: 1, Source: "v1.md", Text: "Nothing of note.", Strategy: "paragraph"},
+	}
+	replies := map[int]string{
+		0: `{"entities":[{"type":"Cluster","name":"SuperAI"}],"relations":[]}`,
+		1: `{"entities":[],"relations":[]}`,
+	}
+	first := testOptions(&fakeLLM{name: "old", replies: replies})
+	got, err := Extract(context.Background(), chunks, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := &alchemy.Result{Chunks: chunks, Entities: got.Entities, Relations: got.Relations, ModelCalls: got.ModelCalls}
+	for name, want := range map[string]int{"old": 0, "new": 2} {
+		llm := &fakeLLM{name: name, replies: replies}
+		opts := testOptions(llm)
+		opts.Base = base
+		if _, err := Extract(context.Background(), chunks, opts); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(llm.requests()); n != want {
+			t.Errorf("%s: %d calls, want %d", name, n, want)
+		}
+	}
+	// A base in which nothing was found still names its model in its calls.
+	llm := &fakeLLM{name: "new", replies: map[int]string{0: replies[1]}}
+	opts := testOptions(llm)
+	opts.Base = &alchemy.Result{Chunks: chunks[1:], ModelCalls: []alchemy.ModelCall{{Model: "old", Stage: stage, Calls: 1}}}
+	if _, err := Extract(context.Background(), []alchemy.Chunk{{Index: 0, Source: "v1.md", Text: "Nothing of note.", Strategy: "paragraph"}}, opts); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(llm.requests()); n != 1 {
+		t.Errorf("an empty base was reused for another model: %d calls, want 1", n)
 	}
 }
 

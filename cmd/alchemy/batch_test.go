@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -211,5 +212,18 @@ func TestRunLocalManifestIncrementalReuseAndBaseExtraction(t *testing.T) {
 	}
 	if !names["Alice"] || !names["Carol"] || names["Bob"] {
 		t.Errorf("entities after incremental run = %v, want Alice + Carol (not Bob)", names)
+	}
+
+	// Another model with nothing else changed reads both files itself, and is
+	// then the one whose result is kept.
+	other := append([]string(nil), baseArgs...)
+	other[slices.Index(other, "test-model")] = "other-model"
+	for i, want := range []int32{5, 5} {
+		if err := runLocal(other, env(nil), &stdout, &stderr); err != nil {
+			t.Fatalf("other model, run %d: %v", i+1, err)
+		}
+		if got := llmCalls.Load(); got != want {
+			t.Errorf("other model, run %d: total LLM calls = %d, want %d", i+1, got, want)
+		}
 	}
 }
