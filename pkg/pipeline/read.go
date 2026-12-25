@@ -119,11 +119,13 @@ func (r *run) readGraph(src Source, body io.Reader) error {
 // a choice about which list to show — it is the only list this job will be
 // checked against.
 func (r *run) readTabular(ctx context.Context, src Source, body io.Reader) error {
-	res, err := tabular.Read(ctx, src.Name, body, tabular.Options{
-		Mapping:    r.req.Mapping,
-		LLM:        r.req.Models.LLM,
-		Vocabulary: r.vocabulary,
-	})
+	opts := r.req.Tabular
+	if opts.Mapping == nil && r.req.Mapping != nil {
+		opts.Mapping = r.req.Mapping
+	}
+	opts.LLM = r.req.Models.LLM
+	opts.Vocabulary = r.vocabulary
+	res, err := tabular.Read(ctx, src.Name, body, opts)
 	// The Result comes back on the error path too, carrying the calls already
 	// paid for: §7.2, a failed job that reports no calls makes an expensive
 	// retry look free.
@@ -141,7 +143,10 @@ func (r *run) readTabular(ctx context.Context, src Source, body io.Reader) error
 // so that reading a corpus and buying an extraction of it stay two stages a
 // caller can watch separately.
 func (r *run) readDocument(ctx context.Context, src Source, body io.Reader) error {
-	doc, err := document.Read(ctx, src.Name, body, r.req.Models.OCR)
+	doc, err := document.ReadWithOptions(ctx, src.Name, body, document.Options{
+		OCR:           r.req.Models.OCR,
+		OCRMixedMedia: r.req.OCRMixedMedia,
+	})
 	// Unread and the OCR cost are kept even when the read failed. §5: a page
 	// that could not be read is reported as unread, never returned as empty,
 	// and that obligation does not lapse because the document ended badly.
@@ -153,6 +158,13 @@ func (r *run) readDocument(ctx context.Context, src Source, body io.Reader) erro
 	chunks, err := chunk.Split(ctx, src.Name, doc.Text, r.req.Chunking)
 	if err != nil {
 		return err
+	}
+	if len(doc.Pages) > 0 {
+		spans := make([]chunk.PageSpan, len(doc.Pages))
+		for i, p := range doc.Pages {
+			spans[i] = chunk.PageSpan{Locator: p.Locator, Start: p.Start, End: p.End}
+		}
+		chunks = chunk.ApplyLocators(chunks, spans)
 	}
 	r.docs = append(r.docs, docSource{name: src.Name, chunks: r.adopt(chunks)})
 	return nil

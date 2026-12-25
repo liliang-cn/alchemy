@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 	"github.com/liliang-cn/cortexdb/v2/pkg/core"
@@ -135,6 +137,9 @@ func (l *Loader) writeChunks(ctx context.Context, p *plan, from int, rep *Report
 		meta[pre+"end"] = strconv.Itoa(c.End)
 		if c.Heading != "" {
 			meta[pre+"heading"] = c.Heading
+		}
+		if c.Locator != "" {
+			meta[pre+keyLocator] = c.Locator
 		}
 		batch = append(batch, &core.Embedding{
 			ID: chunkNodeID(l.opts.RunID, c.Index), Collection: l.opts.Collection,
@@ -280,8 +285,15 @@ func (l *Loader) writeRelations(ctx context.Context, p *plan, chunks map[int]boo
 		// leave itself out of its own.
 		self := edgeRecordID(g)
 		disagrees := map[string]bool{}
+		var validFrom, validTo string
 		for _, m := range g.members {
 			r := p.res.Relations[m]
+			if validFrom == "" && r.ValidFrom != "" {
+				validFrom = r.ValidFrom
+			}
+			if validTo == "" && r.ValidTo != "" {
+				validTo = r.ValidTo
+			}
 			provs = append(provs, r.Provenance)
 			// Every member's disagreements, because CortexDB's identity makes
 			// the group one record and a reader of that record is owed what
@@ -346,6 +358,15 @@ func (l *Loader) writeRelations(ctx context.Context, p *plan, chunks map[int]boo
 		in.Metadata[pre+keyAt] = p.at
 		if len(g.keys) > 0 {
 			in.Metadata[pre+keyEdgeKey] = joinKeys(g.keys)
+		}
+		if validFrom != "" {
+			in.Metadata[pre+keyValidFrom] = validFrom
+		}
+		if validTo != "" {
+			in.Metadata[pre+keyValidTo] = validTo
+		}
+		if vf, vt := validCortexEventInterval(validFrom, validTo); vf != "" || vt != "" {
+			in.ValidFrom, in.ValidTo = vf, vt
 		}
 		if len(g.members) == 1 {
 			r := p.res.Relations[g.members[0]]
@@ -463,6 +484,9 @@ func (l *Loader) writeChunkText(ctx context.Context, c alchemy.Chunk) error {
 	if c.Heading != "" {
 		meta[pre+"heading"] = c.Heading
 	}
+	if c.Locator != "" {
+		meta[pre+keyLocator] = c.Locator
+	}
 	if err := store.CreateDocument(ctx, &core.Document{
 		ID: id, Title: c.Source, SourceURL: c.Source, Content: c.Text,
 		Author: author, Version: 1, Metadata: meta,
@@ -470,4 +494,49 @@ func (l *Loader) writeChunkText(ctx context.Context, c alchemy.Chunk) error {
 		return fmt.Errorf("cortexdb: write the text of chunk %d: %w", c.Index, err)
 	}
 	return nil
+}
+
+// validCortexEventInterval returns validFrom/validTo when they satisfy
+// CortexDB's event-time parser (RFC 3339, YYYY-MM-DD, YYYY-MM, or YYYY, with
+// validTo strictly after validFrom when both are present). Values outside that
+// grammar are still preserved verbatim under the reserved prefix metadata.
+func validCortexEventInterval(validFrom, validTo string) (string, string) {
+	vf := strings.TrimSpace(validFrom)
+	vt := strings.TrimSpace(validTo)
+	var from, to time.Time
+	var ok bool
+	if vf != "" {
+		from, ok = parseCortexEventBound(vf)
+		if !ok {
+			vf = ""
+		}
+	}
+	if vt != "" {
+		to, ok = parseCortexEventBound(vt)
+		if !ok {
+			vt = ""
+		}
+	}
+	if vf != "" && vt != "" && !to.After(from) {
+		return "", ""
+	}
+	return vf, vt
+}
+
+func parseCortexEventBound(v string) (time.Time, bool) {
+	if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+		return t.UTC(), true
+	}
+	if t, err := time.Parse("2006-01-02", v); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse("2006-01", v); err == nil {
+		return t, true
+	}
+	if len(v) == 4 {
+		if y, err := strconv.Atoi(v); err == nil && y > 0 {
+			return time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), true
+		}
+	}
+	return time.Time{}, false
 }

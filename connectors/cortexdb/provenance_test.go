@@ -146,3 +146,60 @@ func TestFieldsCortexDBHasNoHomeForSurviveTheTrip(t *testing.T) {
 		t.Fatalf("_json_attrs = %#v, want the one key that was re-encoded", e1["_json_attrs"])
 	}
 }
+
+func TestLocatorQuoteAndTemporalValiditySurviveLoad(t *testing.T) {
+	l := openLocal(t, Options{RunID: "run-P3"})
+	res := fixture()
+	res.Chunks[0].Locator = "page 1"
+	res.Entities[0].Provenance.Quote = "SuperAI uses CortexDB."
+	res.Relations[0].Provenance.Quote = "SuperAI uses CortexDB."
+	res.Relations[0].ValidFrom = "2024-01-01"
+	res.Relations[0].ValidTo = "2026-01-01"
+
+	if _, err := l.Load(context.Background(), res); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	eProps := edgeProps(t, l, "USES")
+	if got := eProps["_quote"]; got != "SuperAI uses CortexDB." {
+		t.Errorf("edge _quote = %#v, want verbatim quote", got)
+	}
+	if got := eProps["_valid_from"]; got != "2024-01-01" {
+		t.Errorf("edge _valid_from = %#v, want 2024-01-01", got)
+	}
+	if got := eProps["_valid_to"]; got != "2026-01-01" {
+		t.Errorf("edge _valid_to = %#v, want 2026-01-01", got)
+	}
+	if got := eProps["valid_from"]; got != "2024-01-01T00:00:00Z" {
+		t.Errorf("edge valid_from = %#v, want 2024-01-01T00:00:00Z", got)
+	}
+	if got := eProps["valid_to"]; got != "2026-01-01T00:00:00Z" {
+		t.Errorf("edge valid_to = %#v, want 2026-01-01T00:00:00Z", got)
+	}
+
+	nProps := nodeProps(t, l, entityNodeID("run-P3", "e1"))
+	if got := nProps["_quote"]; got != "SuperAI uses CortexDB." {
+		t.Errorf("node _quote = %#v, want verbatim quote", got)
+	}
+
+	desc, err := l.Describe(context.Background(), "run-P3", "e1")
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if desc.Provenance.Quote != "SuperAI uses CortexDB." {
+		t.Errorf("Describe provenance quote = %q, want verbatim quote", desc.Provenance.Quote)
+	}
+
+	var metaRaw string
+	if err := l.db().SQL().QueryRowContext(context.Background(),
+		"SELECT metadata FROM embeddings WHERE id = ?", chunkNodeID("run-P3", 0)).Scan(&metaRaw); err != nil {
+		t.Fatalf("read chunk metadata: %v", err)
+	}
+	var chunkMeta map[string]string
+	if err := json.Unmarshal([]byte(metaRaw), &chunkMeta); err != nil {
+		t.Fatalf("decode chunk metadata: %v", err)
+	}
+	if chunkMeta["_locator"] != "page 1" {
+		t.Errorf("chunk _locator = %q, want %q", chunkMeta["_locator"], "page 1")
+	}
+}

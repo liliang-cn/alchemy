@@ -63,6 +63,10 @@ const (
 	keyRuledBy           = "ruled_by"
 	keyBy                = "by"
 	keyAt                = "at"
+	keyQuote             = "quote"
+	keyLocator           = "locator"
+	keyValidFrom         = "valid_from"
+	keyValidTo           = "valid_to"
 	keyJSONAttrs         = "json_attrs"
 	keySourceDescription = "source_description"
 	keyAssertions        = "assertions"
@@ -99,8 +103,9 @@ func provenanceMeta(p alchemy.Provenance, prefix string) map[string]string {
 		// The asserter and the date, for alchemy.ProducerHuman. Without them a
 		// human assertion in this store says "a person said so" and cannot say
 		// which person, which is the one thing that made it admissible.
-		keyBy: p.By,
-		keyAt: p.At,
+		keyBy:    p.By,
+		keyAt:    p.At,
+		keyQuote: p.Quote,
 	} {
 		if v != "" {
 			out[prefix+k] = v

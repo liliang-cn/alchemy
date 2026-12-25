@@ -5,11 +5,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"strconv"
 	"strings"
 )
@@ -29,9 +27,18 @@ func isZIPPrefix(br *bufio.Reader) bool {
 	return len(head) >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 0x03 && head[3] == 0x04
 }
 
+type mergeRange struct {
+	startRow int
+	endRow   int
+	startCol int
+	endCol   int
+	val      string
+}
+
 type xlsxSource struct {
 	dec     *xml.Decoder
 	shared  []string
+	merges  []mergeRange
 	width   int
 	lastRow int
 	done    bool
@@ -45,10 +52,16 @@ type xlsxSheet struct {
 	target string
 }
 
-// openXLSX spools the workbook to a temp file, resolves the requested
-// worksheet (or the first sheet when sheet is empty), loads the shared string
-// table if present, and returns a streaming rowSource over the worksheet XML.
-func openXLSX(ctx context.Context, r io.Reader, sheet string) (*xlsxSource, func(), error) {
+type xlsxWorkbook struct {
+	zr     *zip.Reader
+	shared []string
+	sheets []xlsxSheet
+	multi  bool
+}
+
+// openXLSXWorkbook spools the workbook once, loads its shared string table, and
+// resolves all requested worksheets in workbook order.
+func openXLSXWorkbook(ctx context.Context, r io.Reader, sheet string) (*xlsxWorkbook, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -67,15 +80,10 @@ func openXLSX(ctx context.Context, r io.Reader, sheet string) (*xlsxSource, func
 		return nil, nil, fmt.Errorf("malformed xlsx archive: %w", err)
 	}
 
-	targetPath, err := resolveXLSXSheet(zr, sheet)
+	sheets, multi, err := resolveXLSXSheets(zr, sheet)
 	if err != nil {
 		removeFile()
 		return nil, nil, err
-	}
-	sheetFile := findXLSXFile(zr, targetPath)
-	if sheetFile == nil {
-		removeFile()
-		return nil, nil, fmt.Errorf("xlsx worksheet %q is missing from archive", targetPath)
 	}
 
 	shared, err := readSharedStrings(ctx, findXLSXFile(zr, "xl/sharedStrings.xml"))
@@ -84,21 +92,42 @@ func openXLSX(ctx context.Context, r io.Reader, sheet string) (*xlsxSource, func
 		return nil, nil, err
 	}
 
-	rc, err := sheetFile.Open()
-	if err != nil {
-		removeFile()
-		return nil, nil, fmt.Errorf("opening worksheet %q: %w", targetPath, err)
+	return &xlsxWorkbook{
+		zr:     zr,
+		shared: shared,
+		sheets: sheets,
+		multi:  multi,
+	}, removeFile, nil
+}
+
+// openSheet opens one resolved worksheet for streaming row reads. When
+// fillMerged is true, it first scans the worksheet for <mergeCells> ranges so
+// top-left values can be propagated as rows stream past.
+func (wb *xlsxWorkbook) openSheet(ctx context.Context, sheet xlsxSheet, fillMerged bool) (*xlsxSource, func(), error) {
+	sheetFile := findXLSXFile(wb.zr, sheet.target)
+	if sheetFile == nil {
+		return nil, nil, fmt.Errorf("xlsx worksheet %q is missing from archive", sheet.target)
 	}
 
+	var merges []mergeRange
+	if fillMerged {
+		var err error
+		merges, err = readSheetMerges(ctx, sheetFile)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	rc, err := sheetFile.Open()
+	if err != nil {
+		return nil, nil, fmt.Errorf("opening worksheet %q: %w", sheet.target, err)
+	}
 	src := &xlsxSource{
 		dec:    xml.NewDecoder(cancellableReader{ctx: ctx, r: io.LimitReader(rc, maxXLSXXMLBytes)}),
-		shared: shared,
+		shared: wb.shared,
+		merges: merges,
 	}
-	cleanup := func() {
-		rc.Close()
-		removeFile()
-	}
-	return src, cleanup, nil
+	return src, func() { rc.Close() }, nil
 }
 
 func (x *xlsxSource) readRow() (record, error) {
@@ -187,10 +216,46 @@ func (x *xlsxSource) parseRow(start xml.StartElement) (record, bool, error) {
 
 		case xml.EndElement:
 			if t.Name.Local == "row" {
+				if len(x.merges) > 0 {
+					cells, hasValue = x.applyMerges(rowNum, cells, hasValue)
+				}
 				return record{fields: cells, line: rowNum}, !hasValue, nil
 			}
 		}
 	}
+}
+
+// applyMerges captures top-left values on each merge's start row and propagates
+// them across all rows and columns covered by that merge range.
+func (x *xlsxSource) applyMerges(rowNum int, cells []string, hasValue bool) ([]string, bool) {
+	for i := range x.merges {
+		m := &x.merges[i]
+		if rowNum > m.endRow {
+			m.val = ""
+			continue
+		}
+		if rowNum < m.startRow {
+			continue
+		}
+		if rowNum == m.startRow && m.startCol < len(cells) {
+			m.val = cells[m.startCol]
+		}
+		if m.val == "" {
+			continue
+		}
+		if m.endCol >= len(cells) {
+			grown := make([]string, m.endCol+1)
+			copy(grown, cells)
+			cells = grown
+		}
+		for col := m.startCol; col <= m.endCol; col++ {
+			if cells[col] == "" {
+				cells[col] = m.val
+				hasValue = true
+			}
+		}
+	}
+	return cells, hasValue
 }
 
 func (x *xlsxSource) parseCell(cellType string) (string, error) {
@@ -270,21 +335,21 @@ func (x *xlsxSource) parseCell(cellType string) (string, error) {
 	}
 }
 
-func resolveXLSXSheet(zr *zip.Reader, want string) (string, error) {
+func resolveXLSXSheets(zr *zip.Reader, want string) ([]xlsxSheet, bool, error) {
 	wbFile := findXLSXFile(zr, "xl/workbook.xml")
 	if wbFile == nil {
-		return "", fmt.Errorf("zip archive is not an xlsx workbook (missing xl/workbook.xml)")
+		return nil, false, fmt.Errorf("zip archive is not an xlsx workbook (missing xl/workbook.xml)")
 	}
 	sheets, err := parseWorkbookSheets(wbFile)
 	if err != nil {
-		return "", err
+		return nil, false, err
 	}
 	if len(sheets) == 0 {
-		return "", fmt.Errorf("xlsx workbook declares no sheets")
+		return nil, false, fmt.Errorf("xlsx workbook declares no sheets")
 	}
 	rels, err := parseWorkbookRels(findXLSXFile(zr, "xl/_rels/workbook.xml.rels"))
 	if err != nil {
-		return "", err
+		return nil, false, err
 	}
 	for i := range sheets {
 		if target, ok := rels[sheets[i].relID]; ok {
@@ -292,222 +357,57 @@ func resolveXLSXSheet(zr *zip.Reader, want string) (string, error) {
 		}
 	}
 
-	var chosen xlsxSheet
-	if want == "" {
-		chosen = sheets[0]
-	} else {
-		found := false
-		names := make([]string, 0, len(sheets))
+	names := make([]string, 0, len(sheets))
+	byName := make(map[string]xlsxSheet, len(sheets))
+	for _, s := range sheets {
+		names = append(names, s.name)
+		byName[s.name] = s
+	}
+
+	trimmed := strings.TrimSpace(want)
+	var chosen []xlsxSheet
+	multi := false
+
+	switch {
+	case trimmed == "":
+		chosen = []xlsxSheet{sheets[0]}
+	case trimmed == "*":
+		multi = true
+		chosen = sheets
+	case strings.Contains(trimmed, ","):
+		multi = true
+		wanted := map[string]bool{}
+		for _, part := range strings.Split(trimmed, ",") {
+			name := strings.TrimSpace(part)
+			if name == "" {
+				continue
+			}
+			if _, ok := byName[name]; !ok {
+				return nil, false, fmt.Errorf("sheet %q not found in xlsx workbook (available: %s)", name, strings.Join(names, ", "))
+			}
+			wanted[name] = true
+		}
+		if len(wanted) == 0 {
+			return nil, false, fmt.Errorf("sheet selector %q names no worksheets", want)
+		}
+		// Preserve workbook order.
 		for _, s := range sheets {
-			names = append(names, s.name)
-			if s.name == want {
-				chosen = s
-				found = true
-				break
+			if wanted[s.name] {
+				chosen = append(chosen, s)
 			}
 		}
-		if !found {
-			return "", fmt.Errorf("sheet %q not found in xlsx workbook (available: %s)", want, strings.Join(names, ", "))
+	default:
+		s, ok := byName[want]
+		if !ok {
+			return nil, false, fmt.Errorf("sheet %q not found in xlsx workbook (available: %s)", want, strings.Join(names, ", "))
 		}
+		chosen = []xlsxSheet{s}
 	}
-	if chosen.target == "" {
-		return "", fmt.Errorf("xlsx sheet %q has no relationship target in xl/_rels/workbook.xml.rels", chosen.name)
-	}
-	return chosen.target, nil
-}
 
-func parseWorkbookSheets(zf *zip.File) ([]xlsxSheet, error) {
-	rc, err := zf.Open()
-	if err != nil {
-		return nil, fmt.Errorf("opening xl/workbook.xml: %w", err)
-	}
-	defer rc.Close()
-
-	dec := xml.NewDecoder(io.LimitReader(rc, maxXLSXXMLBytes))
-	var sheets []xlsxSheet
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			return sheets, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("parsing xl/workbook.xml: %w", err)
-		}
-		start, ok := tok.(xml.StartElement)
-		if !ok || start.Name.Local != "sheet" {
-			continue
-		}
-		sheets = append(sheets, xlsxSheet{
-			name:  attrLocal(start.Attr, "name"),
-			relID: attrLocal(start.Attr, "id"),
-		})
-	}
-}
-
-func parseWorkbookRels(zf *zip.File) (map[string]string, error) {
-	out := map[string]string{}
-	if zf == nil {
-		return out, nil
-	}
-	rc, err := zf.Open()
-	if err != nil {
-		return nil, fmt.Errorf("opening xl/_rels/workbook.xml.rels: %w", err)
-	}
-	defer rc.Close()
-
-	dec := xml.NewDecoder(io.LimitReader(rc, maxXLSXXMLBytes))
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("parsing xl/_rels/workbook.xml.rels: %w", err)
-		}
-		start, ok := tok.(xml.StartElement)
-		if !ok || start.Name.Local != "Relationship" {
-			continue
-		}
-		id := attrLocal(start.Attr, "Id")
-		target := attrLocal(start.Attr, "Target")
-		if id != "" && target != "" {
-			out[id] = target
+	for _, s := range chosen {
+		if s.target == "" {
+			return nil, false, fmt.Errorf("xlsx sheet %q has no relationship target in xl/_rels/workbook.xml.rels", s.name)
 		}
 	}
-}
-
-func readSharedStrings(ctx context.Context, zf *zip.File) ([]string, error) {
-	if zf == nil {
-		return nil, nil
-	}
-	rc, err := zf.Open()
-	if err != nil {
-		return nil, fmt.Errorf("opening xl/sharedStrings.xml: %w", err)
-	}
-	defer rc.Close()
-
-	dec := xml.NewDecoder(cancellableReader{ctx: ctx, r: io.LimitReader(rc, maxXLSXXMLBytes)})
-	var out []string
-	var cur strings.Builder
-	inSI := false
-	inT := false
-	inPhonetic := false
-
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("parsing xl/sharedStrings.xml: %w", err)
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "si":
-				inSI = true
-				cur.Reset()
-			case "rPh":
-				inPhonetic = true
-			case "t":
-				if inSI && !inPhonetic {
-					inT = true
-				}
-			}
-		case xml.CharData:
-			if inT {
-				cur.Write(t)
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "t":
-				inT = false
-			case "rPh":
-				inPhonetic = false
-			case "si":
-				if inSI {
-					out = append(out, cur.String())
-					inSI = false
-				}
-			}
-		}
-	}
-}
-
-func findXLSXFile(zr *zip.Reader, name string) *zip.File {
-	for _, f := range zr.File {
-		if f.Name == name {
-			return f
-		}
-	}
-	return nil
-}
-
-func normalizeXLSXPath(target string) string {
-	t := strings.TrimPrefix(strings.ReplaceAll(target, "\\", "/"), "/")
-	if strings.HasPrefix(t, "xl/") {
-		return path.Clean(t)
-	}
-	return path.Clean("xl/" + t)
-}
-
-func attrLocal(attrs []xml.Attr, local string) string {
-	for _, a := range attrs {
-		if a.Name.Local == local {
-			return a.Value
-		}
-	}
-	return ""
-}
-
-// colIndexFromRef parses the column letters of an A1-style cell reference
-// ("A1" -> 0, "Z2" -> 25, "AA10" -> 26).
-func colIndexFromRef(ref string) (int, bool) {
-	col := 0
-	seen := false
-	for i := 0; i < len(ref); i++ {
-		c := ref[i]
-		if c >= 'A' && c <= 'Z' {
-			col = col*26 + int(c-'A'+1)
-			seen = true
-		} else if c >= 'a' && c <= 'z' {
-			col = col*26 + int(c-'a'+1)
-			seen = true
-		} else {
-			break
-		}
-	}
-	if !seen {
-		return 0, false
-	}
-	return col - 1, true
-}
-
-func spoolXLSX(ctx context.Context, r io.Reader) (*os.File, int64, error) {
-	f, err := os.CreateTemp("", "alchemy-tabular-*.xlsx")
-	if err != nil {
-		return nil, 0, err
-	}
-	n, err := io.Copy(f, cancellableReader{ctx: ctx, r: r})
-	if err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			return nil, 0, ctxErr
-		}
-		return nil, 0, err
-	}
-	return f, n, nil
-}
-
-type cancellableReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c cancellableReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
+	return chosen, multi, nil
 }

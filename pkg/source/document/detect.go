@@ -1,6 +1,7 @@
 package document
 
 import (
+	"bytes"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -11,7 +12,8 @@ type format string
 
 const (
 	formatPDF      format = "pdf"
-	formatDOCX     format = "docx"
+	formatZIP      format = "zip"
+	formatImage    format = "image"
 	formatHTML     format = "html"
 	formatMarkdown format = "markdown"
 	formatText     format = "text"
@@ -46,7 +48,10 @@ func detect(source string, prefix []byte) format {
 		return formatPDF
 	}
 	if hasZIPSignature(prefix) {
-		return formatDOCX
+		return formatZIP
+	}
+	if detectImageMediaType(prefix) != "" {
+		return formatImage
 	}
 	if hasHTMLSignature(prefix) {
 		return formatHTML
@@ -72,10 +77,27 @@ func hasPDFSignature(prefix []byte) bool {
 }
 
 // hasZIPSignature matches a ZIP local file header ("PK\x03\x04"), which is how
-// OOXML containers such as .docx start. readDOCX verifies that the archive
-// actually holds word/document.xml and refuses any other ZIP with ErrNotText.
+// OOXML containers such as .docx and .pptx start. readZIPDocument inspects the
+// archive contents and refuses any non-office ZIP with ErrNotText.
 func hasZIPSignature(prefix []byte) bool {
 	return len(prefix) >= 4 && prefix[0] == 'P' && prefix[1] == 'K' && prefix[2] == 0x03 && prefix[3] == 0x04
+}
+
+var pngSignature = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+// detectImageMediaType identifies standalone raster images (PNG, JPEG, WebP)
+// from their magic bytes.
+func detectImageMediaType(prefix []byte) string {
+	if len(prefix) >= len(pngSignature) && bytes.Equal(prefix[:len(pngSignature)], pngSignature) {
+		return "image/png"
+	}
+	if len(prefix) >= 3 && prefix[0] == 0xff && prefix[1] == 0xd8 && prefix[2] == 0xff {
+		return "image/jpeg"
+	}
+	if len(prefix) >= 12 && string(prefix[0:4]) == "RIFF" && string(prefix[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return ""
 }
 
 // hasHTMLSignature looks for the markers a document uses to declare itself

@@ -130,6 +130,46 @@
         ]
       }
     },
+    "/v1/jobs/{base_job_id}/diff/{head_job_id}": {
+      "get": {
+        "operationId": "Alchemy_DiffJobs",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DiffJobsResponse"
+            }
+          },
+          "401": {
+            "description": "No bearer token, or one the service does not accept.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "base_job_id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "head_job_id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "Alchemy"
+        ]
+      }
+    },
     "/v1/jobs/{job_id}": {
       "get": {
         "operationId": "Alchemy_GetJob",
@@ -535,7 +575,7 @@
         "NULL_VALUE"
       ],
       "default": "NULL_VALUE",
-      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\n The JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
+      "description": "Represents a JSON `null`.\n\n`NullValue` is a sentinel, using an enum with only one value to represent\nthe null value for the `Value` type union.\n\nA field of type `NullValue` with any value other than `0` is considered\ninvalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`\nset as a JSON `null` regardless of the integer value, and so will round trip\nto a `0` value.\n\n - NULL_VALUE: Null value."
     },
     "rpcStatus": {
       "type": "object",
@@ -624,6 +664,9 @@
         "end": {
           "type": "integer",
           "format": "int32"
+        },
+        "locator": {
+          "type": "string"
         }
       }
     },
@@ -794,6 +837,25 @@
           "type": "integer",
           "format": "int32",
           "description": "How many model calls this job may have in flight at once.\n\nThe extractor has always taken this and the wire never carried it, so the\ncomment telling callers to set it according to their budget was addressed\nto nobody a service could hear: every job through this API ran at the\nbuilt-in default of four, whatever the caller's endpoint could take.\nSixty-seven documents of ordinary documentation took twenty-nine minutes\nthat way, against fourteen seconds for one call of the same corpus to the\nsame model.\n\nZero is the default, which stays four: too low costs wall-clock, which is\nvisible and adjustable, and too high costs a rate limit on somebody's\nfirst run, which looks like the service being broken. A caller who knows\nwhat their endpoint is sold with should say so."
+        },
+        "known_entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1KnownEntity"
+          }
+        },
+        "base_job_id": {
+          "type": "string"
+        },
+        "reuse_across_ontology": {
+          "type": "boolean"
+        },
+        "ocr_mixed_media": {
+          "type": "boolean"
+        },
+        "tabular": {
+          "$ref": "#/definitions/v1TabularOptions"
         }
       }
     },
@@ -833,6 +895,117 @@
         },
         "reason": {
           "type": "string"
+        }
+      }
+    },
+    "v1DiffEntityChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DiffFieldChange"
+          }
+        }
+      }
+    },
+    "v1DiffFieldChange": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "before": {},
+        "after": {}
+      }
+    },
+    "v1DiffJobsResponse": {
+      "type": "object",
+      "properties": {
+        "base_job_id": {
+          "type": "string"
+        },
+        "head_job_id": {
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/definitions/v1DiffSummary"
+        },
+        "added_entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Entity"
+          }
+        },
+        "removed_entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Entity"
+          }
+        },
+        "changed_entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DiffEntityChange"
+          }
+        },
+        "added_relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Relation"
+          }
+        },
+        "removed_relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Relation"
+          }
+        }
+      }
+    },
+    "v1DiffSummary": {
+      "type": "object",
+      "properties": {
+        "added_entities": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "removed_entities": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "changed_entities": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "added_relations": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "removed_relations": {
+          "type": "integer",
+          "format": "int32"
         }
       }
     },
@@ -1135,6 +1308,26 @@
       },
       "description": "JobSummary is one line of the job list: the job, what it read, and how much\nof its review queue is still unanswered."
     },
+    "v1KnownEntity": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "v1ListJobsResponse": {
       "type": "object",
       "properties": {
@@ -1336,6 +1529,10 @@
         "at": {
           "type": "string",
           "description": "When the assertion was made, RFC 3339."
+        },
+        "quote": {
+          "type": "string",
+          "description": "Verbatim excerpt from the source chunk supporting this record."
         }
       },
       "description": "Provenance says where a fact came from and how it was produced. Every entity\nand every relation carries one; §5b makes this a product guarantee rather\nthan a debugging aid."
@@ -1399,6 +1596,12 @@
         "key": {
           "type": "string",
           "description": "The producer's own name for this edge, and what makes two parallel edges\ntwo edges: a table that references another twice — once per end of a\nconnection between two of its rows — states two foreign keys, and from,\nto and type cannot tell them apart. Empty when the producer has no name\nfor its edges, which is every model-extracted graph. See\nalchemy.Relation.Key for the whole argument."
+        },
+        "valid_from": {
+          "type": "string"
+        },
+        "valid_to": {
+          "type": "string"
         }
       }
     },
@@ -1940,6 +2143,24 @@
       },
       "description": "Supersession is one record saying another is over.\n\nretires is an Entity.id or a Relation identity, and it deliberately need not\nbe present in this result: the thing being replaced is usually in a store\nfrom a run that finished last month.\n\nAlchemy never acts on one. §4 means it holds no graph and could not, and a\nproducer that could delete another producer's fact by naming it would be\n§2.1 with write access. Where both records are in one result the\ndisagreement is CONFLICT_KIND_CARDINALITY and §7.3 still stops the job. What\nthis carries is that the statement survives the pipeline: a store can act on\nit deliberately, and a reader months later can see that somebody said the\nold answer was over, and name them."
     },
+    "v1TabularOptions": {
+      "type": "object",
+      "properties": {
+        "sheet": {
+          "type": "string"
+        },
+        "header_row": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "auto_header": {
+          "type": "boolean"
+        },
+        "fill_merged": {
+          "type": "boolean"
+        }
+      }
+    },
     "v1Unread": {
       "type": "object",
       "properties": {
@@ -2008,10 +2229,11 @@
         "VIOLATION_KIND_UNNAMED_COLUMN",
         "VIOLATION_KIND_MISSING_ID",
         "VIOLATION_KIND_DUPLICATE_ID",
-        "VIOLATION_KIND_UNKNOWN_ATTRIBUTE"
+        "VIOLATION_KIND_UNKNOWN_ATTRIBUTE",
+        "VIOLATION_KIND_UNVERIFIED_QUOTE"
       ],
       "default": "VIOLATION_KIND_UNSPECIFIED",
-      "description": " - VIOLATION_KIND_MALFORMED_ROW: The kinds above are ontology-shaped. The four below are source-shaped — a\nfile that does not fit its own header, which is a way a table can fail and\na schema cannot.\n - VIOLATION_KIND_UNKNOWN_ATTRIBUTE: An attribute the ontology does not declare on the type that carried it.\nThe attribute list was shown to the model and checked by nobody, so one\nthat arrived was written unremarked and one that never arrived was lost."
+      "description": " - VIOLATION_KIND_MALFORMED_ROW: The kinds above are ontology-shaped. The four below are source-shaped — a\nfile that does not fit its own header, which is a way a table can fail and\na schema cannot.\n - VIOLATION_KIND_UNKNOWN_ATTRIBUTE: An attribute the ontology does not declare on the type that carried it.\nThe attribute list was shown to the model and checked by nobody, so one\nthat arrived was written unremarked and one that never arrived was lost.\n - VIOLATION_KIND_UNVERIFIED_QUOTE: A Provenance.quote excerpt that could not be matched against the text of\nthe chunk it cites."
     }
   },
   "securityDefinitions": {

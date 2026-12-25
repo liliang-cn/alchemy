@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
+	"github.com/liliang-cn/alchemy/pkg/diff"
 	"github.com/liliang-cn/alchemy/pkg/review"
 	"github.com/liliang-cn/alchemy/pkg/wire"
 )
@@ -41,6 +42,7 @@ func everything() alchemy.Result {
 			RuledBy:    "ruledby-" + id,
 			At:         fmt.Sprintf("2026-08-30T%02d:%02d:00Z", n/60, n%60),
 			By:         "by-" + id,
+			Quote:      "quote-" + id,
 		}
 	}
 
@@ -75,15 +77,17 @@ func everything() alchemy.Result {
 				// The parallel-edge case Relation.Key exists for: without a
 				// key these two rows are one edge described twice.
 				Key:        "fk_node_conn_source",
+				ValidFrom:  "2019-01-01",
+				ValidTo:    "2024-12-31",
 				Attributes: map[string]any{"since": "2019"},
 				Provenance: prov(5, alchemy.ProducerDDL),
 			},
-			{From: "e1", To: "e2", Type: "WORKS_AT", Key: "fk_node_conn_target", Provenance: prov(6, alchemy.ProducerHuman)},
+			{From: "e1", To: "e2", Type: "WORKS_AT", Key: "fk_node_conn_target", ValidFrom: "2025-01-01", Provenance: prov(6, alchemy.ProducerHuman)},
 			{From: "e2", To: "e3", Type: "SHIPS", Provenance: prov(7, alchemy.ProducerLLMExtract)},
 		},
 		Chunks: []alchemy.Chunk{
-			{Index: 0, Text: "first", Source: "a.md", Strategy: "heading", Heading: "Intro", Start: 0, End: 5},
-			{Index: 1, Text: "second", Source: "b.md", Strategy: "fixed", Start: 7, End: 13},
+			{Index: 0, Text: "first", Source: "a.md", Strategy: "heading", Heading: "Intro", Start: 0, End: 5, Locator: "page 1"},
+			{Index: 1, Text: "second", Source: "b.md", Strategy: "fixed", Start: 7, End: 13, Locator: "page 2..page 3"},
 		},
 		Vectors: []alchemy.Vector{
 			{Chunk: 0, Values: []float32{0.5, -0.25}, Model: "embed-1"},
@@ -110,6 +114,8 @@ func everything() alchemy.Result {
 			{Kind: alchemy.ViolationUnnamedColumn, Detail: "d6", Subject: "s6", Provenance: prov(13, alchemy.ProducerTabular)},
 			{Kind: alchemy.ViolationMissingID, Detail: "d7", Subject: "s7", Provenance: prov(14, alchemy.ProducerTabular)},
 			{Kind: alchemy.ViolationDuplicateID, Detail: "d8", Subject: "s8", Provenance: prov(15, alchemy.ProducerDDL)},
+			{Kind: alchemy.ViolationUnknownAttribute, Detail: "d9", Subject: "s9", Provenance: prov(38, alchemy.ProducerLLMExtract)},
+			{Kind: alchemy.ViolationUnverifiedQuote, Detail: "d10", Subject: "s10", Provenance: prov(39, alchemy.ProducerLLMExtract)},
 		},
 		// Every claim names the record it was read from, and no two of the
 		// twelve name the same one, so a converter that copied Left.About into
@@ -172,7 +178,7 @@ func everything() alchemy.Result {
 		},
 		Counts: alchemy.Counts{
 			Entities: 5, Relations: 3, Chunks: 2, Vectors: 2,
-			Deterministic: 9, Inferred: 8, Violations: 8, Conflicts: 6,
+			Deterministic: 9, Inferred: 8, Violations: 10, Conflicts: 6,
 			Guesses: 2, Duplicates: 3, ChunksEmpty: 11, ChunksUnread: 12, Dropped: 13,
 		},
 		ModelCalls: []alchemy.ModelCall{
@@ -373,5 +379,44 @@ func TestAReviewItemWithEveryFieldPopulatedSurvivesTheWireInBothDirections(t *te
 		t.Errorf("an unanswered item came back suppressed by %+v; review.Open would drop it "+
 			"from the queue and the job would be held on a question nobody is shown",
 			back.SuppressedBy)
+	}
+}
+
+func TestKnownEntitySurvivesTheWireInBothDirections(t *testing.T) {
+	want := alchemy.KnownEntity{
+		ID:      "person:ada",
+		Type:    "Person",
+		Name:    "Ada Lovelace",
+		Aliases: []string{"Ada", "Augusta"},
+	}
+	got := wire.KnownEntityFromProto(wire.KnownEntityToProto(want))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("known entity did not survive the wire\n got %#v\nwant %#v", got, want)
+	}
+}
+
+func TestDiffSurvivesTheWireInBothDirections(t *testing.T) {
+	base := alchemy.Result{
+		Entities: []alchemy.Entity{
+			{ID: "e1", Type: "Service", Name: "Gateway", Aliases: []string{"GW"}, Attributes: map[string]any{"port": float64(80)}},
+			{ID: "e2", Type: "Service", Name: "Legacy"},
+		},
+		Relations: []alchemy.Relation{
+			{From: "e1", To: "e2", Type: "CALLS", ValidFrom: "2024-01-01"},
+		},
+	}
+	head := alchemy.Result{
+		Entities: []alchemy.Entity{
+			{ID: "e1", Type: "Component", Name: "Edge Gateway", Aliases: []string{"Edge", "GW"}, Attributes: map[string]any{"port": float64(443)}},
+			{ID: "e3", Type: "Database", Name: "Postgres"},
+		},
+		Relations: []alchemy.Relation{
+			{From: "e1", To: "e3", Type: "STORES_IN", ValidFrom: "2025-01-01", ValidTo: "2026-01-01"},
+		},
+	}
+	want := diff.Compare("job-1", "job-2", base, head)
+	got := wire.DiffFromProto(wire.DiffToProto(want))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("diff did not survive the wire\n got %#v\nwant %#v", got, want)
 	}
 }

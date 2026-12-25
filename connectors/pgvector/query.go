@@ -296,7 +296,7 @@ func provDest(p *alchemy.Provenance) []any {
 	return []any{
 		&p.Source, &p.Chunk, &p.Producer, new(bool), &p.Model,
 		&p.Ontology, &p.Chunking, &p.Confidence, &p.ReviewedBy, &p.RuleSet, &p.RuledBy,
-		&p.By, &p.At,
+		&p.By, &p.At, &p.Quote,
 	}
 }
 

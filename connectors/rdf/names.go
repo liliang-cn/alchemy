@@ -113,6 +113,7 @@ const (
 	// person alchemy.ProducerHuman names and the date they said it.
 	pAsserter   = alNS + "asserter"
 	pAssertedAt = alNS + "assertedAt"
+	pQuote      = alNS + "quote"
 
 	pIndex    = alNS + "index"
 	pText     = alNS + "text"

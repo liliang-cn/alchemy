@@ -22,6 +22,8 @@ type rules struct {
 	oneWay     map[string]bool
 	atMostOne  map[string]cardinality
 	endpoints  map[endpointKey]verdict
+	attrNames  map[string][]string
+	attrSets   map[string]map[string]bool
 	ontologyID string
 }
 
@@ -46,6 +48,8 @@ func newRules(v ontology.Vocabulary, ontologyID string) *rules {
 		oneWay:     map[string]bool{},
 		atMostOne:  map[string]cardinality{},
 		endpoints:  map[endpointKey]verdict{},
+		attrNames:  map[string][]string{},
+		attrSets:   map[string]map[string]bool{},
 		ontologyID: ontologyID,
 	}
 }
@@ -198,8 +202,9 @@ func (r *rules) declaredEnds(typ string) (ends, bool) {
 	return ends{}, false
 }
 
-// attributesOf is the set of attribute names one entity type declares, folded
-// for comparison, or nil when the type declares none.
+// attributesOf is the set of effective attribute names one entity type
+// declares (including attributes inherited from its Supers), folded for
+// comparison, or nil when neither the type nor any ancestor declares any.
 //
 // nil and empty are deliberately different here. A type that declares no
 // attributes constrains none — the vocabulary has not said anything about its
@@ -208,29 +213,29 @@ func (r *rules) declaredEnds(typ string) (ends, bool) {
 // declares some has said what it is about, and a field outside that list is
 // the finding.
 func (r *rules) attributesOf(canonical string) map[string]bool {
-	for _, e := range r.vocab.Entities {
-		if e.Name != canonical {
-			continue
-		}
-		if len(e.Attributes) == 0 {
-			return nil
-		}
-		set := make(map[string]bool, len(e.Attributes))
-		for _, a := range e.Attributes {
-			set[foldKey(a)] = true
-		}
+	if set, seen := r.attrSets[canonical]; seen {
 		return set
 	}
-	return nil
+	attrs := r.attributeNames(canonical)
+	if len(attrs) == 0 {
+		r.attrSets[canonical] = nil
+		return nil
+	}
+	set := make(map[string]bool, len(attrs))
+	for _, a := range attrs {
+		set[foldKey(a)] = true
+	}
+	r.attrSets[canonical] = set
+	return set
 }
 
 // attributeNames is what a violation prints so the reader can see the list it
 // was measured against rather than be told there was one.
 func (r *rules) attributeNames(canonical string) []string {
-	for _, e := range r.vocab.Entities {
-		if e.Name == canonical {
-			return append([]string(nil), e.Attributes...)
-		}
+	if names, seen := r.attrNames[canonical]; seen {
+		return names
 	}
-	return nil
+	names := r.vocab.EffectiveAttributes(canonical)
+	r.attrNames[canonical] = names
+	return names
 }

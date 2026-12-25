@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,14 +10,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
+	"github.com/liliang-cn/alchemy/pkg/diff"
 	"github.com/liliang-cn/alchemy/pkg/model"
 	"github.com/liliang-cn/alchemy/pkg/ontology"
 	"github.com/liliang-cn/alchemy/pkg/pipeline"
+	"github.com/liliang-cn/alchemy/pkg/source/tabular"
 )
 
 // runLocal executes the alchemy pipeline directly on local files without
@@ -34,6 +35,12 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 	embEndpoint := fs.String("embed-endpoint", "", "optional OpenAI-compatible embedding endpoint URL")
 	embModel := fs.String("embed-model", "", "optional embedding model name")
 	embKeyFile := fs.String("embed-key-file", "", "file containing the embedding API key")
+	knownPath := fs.String("known-entities", "", "path to JSON file containing known canonical entities")
+	sheetFlag := fs.String("sheet", "", "xlsx worksheet name, comma-separated list, or * for all sheets")
+	headerRowFlag := fs.Int("header-row", 0, "1-indexed header row number for tabular sources")
+	autoHeaderFlag := fs.Bool("auto-header", false, "auto-detect header row in tabular sources with title banners")
+	fillMergedFlag := fs.Bool("fill-merged", false, "propagate top-left values across merged cells in xlsx sheets")
+	ocrMixedFlag := fs.Bool("ocr-mixed", false, "run OCR on images embedded inside text-layer documents")
 	outPath := fs.String("out", "", "write result JSON to this file instead of stdout")
 
 	if err := parseInterspersed(fs, args); err != nil {
@@ -112,11 +119,28 @@ func runLocal(args []string, getenv func(string) string, stdout, stderr io.Write
 		models.Embedder = emb
 	}
 
+	var known []alchemy.KnownEntity
+	if *knownPath != "" {
+		var err error
+		known, err = loadKnownEntitiesFile(*knownPath)
+		if err != nil {
+			return fmt.Errorf("alchemy run: %w", err)
+		}
+	}
+
 	res, err := pipeline.Run(context.Background(), pipeline.Request{
-		Sources:  sources,
-		Ontology: onto,
-		Part:     part,
-		Models:   models,
+		Sources:       sources,
+		Ontology:      onto,
+		Part:          part,
+		Models:        models,
+		KnownEntities: known,
+		OCRMixedMedia: *ocrMixedFlag,
+		Tabular: tabular.Options{
+			Sheet:      *sheetFlag,
+			HeaderRow:  *headerRowFlag,
+			AutoHeader: *autoHeaderFlag,
+			FillMerged: *fillMergedFlag,
+		},
 	}, nil)
 	held := false
 	if err != nil {
@@ -174,9 +198,9 @@ func runDiff(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	diff := computeDiff(oldRes, newRes)
+	delta := diff.Compare(oldRes.Job, newRes.Job, oldRes, newRes)
 	if *asJSON {
-		b, err := json.MarshalIndent(diff, "", "  ")
+		b, err := json.MarshalIndent(delta, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -185,105 +209,50 @@ func runDiff(args []string, stdout, stderr io.Writer) error {
 	}
 
 	fmt.Fprintf(stdout, "Entities:  +%d added, -%d removed, ~%d changed\n",
-		len(diff.AddedEntities), len(diff.RemovedEntities), len(diff.ChangedEntities))
+		len(delta.AddedEntities), len(delta.RemovedEntities), len(delta.ChangedEntities))
 	fmt.Fprintf(stdout, "Relations: +%d added, -%d removed\n",
-		len(diff.AddedRelations), len(diff.RemovedRelations))
-	for _, e := range diff.AddedEntities {
+		len(delta.AddedRelations), len(delta.RemovedRelations))
+	for _, e := range delta.AddedEntities {
 		fmt.Fprintf(stdout, "  + entity %s (%s) %q\n", e.ID, e.Type, e.Name)
 	}
-	for _, e := range diff.RemovedEntities {
+	for _, e := range delta.RemovedEntities {
 		fmt.Fprintf(stdout, "  - entity %s (%s) %q\n", e.ID, e.Type, e.Name)
 	}
-	for _, c := range diff.ChangedEntities {
+	for _, c := range delta.ChangedEntities {
 		fmt.Fprintf(stdout, "  ~ entity %s (%s): %s\n", c.ID, c.Type, strings.Join(c.Fields, ", "))
 	}
-	for _, r := range diff.AddedRelations {
+	for _, r := range delta.AddedRelations {
 		fmt.Fprintf(stdout, "  + relation %s -[%s]-> %s\n", r.From, r.Type, r.To)
 	}
-	for _, r := range diff.RemovedRelations {
+	for _, r := range delta.RemovedRelations {
 		fmt.Fprintf(stdout, "  - relation %s -[%s]-> %s\n", r.From, r.Type, r.To)
 	}
 	return nil
 }
 
-type entityChange struct {
-	ID     string   `json:"id"`
-	Type   string   `json:"type"`
-	Name   string   `json:"name"`
-	Fields []string `json:"fields"`
-}
-
-type resultDiff struct {
-	AddedEntities    []alchemy.Entity   `json:"added_entities"`
-	RemovedEntities  []alchemy.Entity   `json:"removed_entities"`
-	ChangedEntities  []entityChange     `json:"changed_entities"`
-	AddedRelations   []alchemy.Relation `json:"added_relations"`
-	RemovedRelations []alchemy.Relation `json:"removed_relations"`
-}
-
-func computeDiff(oldRes, newRes alchemy.Result) resultDiff {
-	oldEnt := make(map[string]alchemy.Entity, len(oldRes.Entities))
-	for _, e := range oldRes.Entities {
-		oldEnt[e.ID] = e
+func loadKnownEntitiesFile(path string) ([]alchemy.KnownEntity, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading known entities %s: %w", path, err)
 	}
-	newEnt := make(map[string]alchemy.Entity, len(newRes.Entities))
-	for _, e := range newRes.Entities {
-		newEnt[e.ID] = e
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, nil
 	}
-
-	var d resultDiff
-	for id, ne := range newEnt {
-		oe, ok := oldEnt[id]
-		if !ok {
-			d.AddedEntities = append(d.AddedEntities, ne)
-			continue
+	if trimmed[0] == '[' {
+		var out []alchemy.KnownEntity
+		if err := json.Unmarshal(trimmed, &out); err != nil {
+			return nil, fmt.Errorf("parsing known entities %s: %w", path, err)
 		}
-		var changed []string
-		if oe.Type != ne.Type {
-			changed = append(changed, fmt.Sprintf("type %q -> %q", oe.Type, ne.Type))
-		}
-		if oe.Name != ne.Name {
-			changed = append(changed, fmt.Sprintf("name %q -> %q", oe.Name, ne.Name))
-		}
-		if !reflect.DeepEqual(oe.Attributes, ne.Attributes) {
-			changed = append(changed, "attributes")
-		}
-		if len(changed) > 0 {
-			d.ChangedEntities = append(d.ChangedEntities, entityChange{ID: id, Type: ne.Type, Name: ne.Name, Fields: changed})
-		}
+		return out, nil
 	}
-	for id, oe := range oldEnt {
-		if _, ok := newEnt[id]; !ok {
-			d.RemovedEntities = append(d.RemovedEntities, oe)
-		}
+	var wrapper struct {
+		Entities []alchemy.KnownEntity `json:"entities"`
 	}
-
-	relKey := func(r alchemy.Relation) string { return r.From + "\x00" + r.Type + "\x00" + r.To + "\x00" + r.Key }
-	oldRel := make(map[string]alchemy.Relation, len(oldRes.Relations))
-	for _, r := range oldRes.Relations {
-		oldRel[relKey(r)] = r
+	if err := json.Unmarshal(trimmed, &wrapper); err != nil {
+		return nil, fmt.Errorf("parsing known entities %s: %w", path, err)
 	}
-	newRel := make(map[string]alchemy.Relation, len(newRes.Relations))
-	for _, r := range newRes.Relations {
-		newRel[relKey(r)] = r
-	}
-	for k, nr := range newRel {
-		if _, ok := oldRel[k]; !ok {
-			d.AddedRelations = append(d.AddedRelations, nr)
-		}
-	}
-	for k, or := range oldRel {
-		if _, ok := newRel[k]; !ok {
-			d.RemovedRelations = append(d.RemovedRelations, or)
-		}
-	}
-
-	sort.Slice(d.AddedEntities, func(i, j int) bool { return d.AddedEntities[i].ID < d.AddedEntities[j].ID })
-	sort.Slice(d.RemovedEntities, func(i, j int) bool { return d.RemovedEntities[i].ID < d.RemovedEntities[j].ID })
-	sort.Slice(d.ChangedEntities, func(i, j int) bool { return d.ChangedEntities[i].ID < d.ChangedEntities[j].ID })
-	sort.Slice(d.AddedRelations, func(i, j int) bool { return relKey(d.AddedRelations[i]) < relKey(d.AddedRelations[j]) })
-	sort.Slice(d.RemovedRelations, func(i, j int) bool { return relKey(d.RemovedRelations[i]) < relKey(d.RemovedRelations[j]) })
-	return d
+	return wrapper.Entities, nil
 }
 
 func loadResultFile(path string) (alchemy.Result, error) {

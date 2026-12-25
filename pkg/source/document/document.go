@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 )
@@ -24,10 +25,33 @@ import (
 // Result: a caller that receives "" cannot tell a refusal from a blank file.
 var ErrNotText = errors.New("not a document this reader can read: the bytes are neither a PDF nor valid UTF-8 text")
 
+// Options configures how a document is read.
+type Options struct {
+	// OCR recognises text from scanned pages, image-only documents, standalone
+	// images, and — when OCRMixedMedia is true — images embedded alongside text.
+	// May be nil, in which case unreadable visual content is reported in Result.Unread.
+	OCR alchemy.OCR
+	// OCRMixedMedia enables OCR (or Unread reporting when OCR is nil) for images
+	// embedded inside pages or documents that already contain a text layer.
+	OCRMixedMedia bool
+}
+
+// Page records the text and byte span of one logical page, slide, or image
+// within Result.Text.
+type Page struct {
+	Locator string // e.g. "page 1", "slide 2", "image"
+	Text    string
+	Start   int // byte offset into Result.Text
+	End     int // byte offset into Result.Text
+}
+
 // Result is what one document produced.
 type Result struct {
 	// Text is the document's text, ready for pkg/chunk.
 	Text string
+	// Pages records per-page/slide/image locators and their byte offsets into
+	// Text when the document format has page, slide, or image boundaries.
+	Pages []Page
 	// Unread names the pages or sections that could not be read, and why.
 	// Empty Text with a non-empty Unread is the honest report of a scan; empty
 	// Text with an empty Unread means the document really is blank.
@@ -43,6 +67,11 @@ type Result struct {
 // source is metadata: it names the document in errors and in Unread, and its
 // extension is consulted only when the bytes are ambiguous (see detect).
 func Read(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (Result, error) {
+	return ReadWithOptions(ctx, source, r, Options{OCR: ocr})
+}
+
+// ReadWithOptions reads r as a document named source using opts.
+func ReadWithOptions(ctx context.Context, source string, r io.Reader, opts Options) (Result, error) {
 	if r == nil {
 		return Result{}, fmt.Errorf("read %s: no reader", source)
 	}
@@ -61,9 +90,11 @@ func Read(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (Res
 	}
 	switch detect(source, prefix) {
 	case formatPDF:
-		return readPDF(ctx, source, br, ocr)
-	case formatDOCX:
-		return readDOCX(ctx, source, br, ocr)
+		return readPDF(ctx, source, br, opts)
+	case formatZIP:
+		return readZIPDocument(ctx, source, br, opts)
+	case formatImage:
+		return readImage(ctx, source, br, opts)
 	case formatHTML:
 		return readHTML(ctx, source, br)
 	case formatMarkdown, formatText:
@@ -71,6 +102,31 @@ func Read(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (Res
 	default:
 		return Result{}, fmt.Errorf("read %s: %w", source, ErrNotText)
 	}
+}
+
+// assemblePages joins page texts with "\n\n" and records each page's exact
+// [Start, End) byte offsets into the joined string.
+func assemblePages(entries []Page) (string, []Page) {
+	if len(entries) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	pages := make([]Page, 0, len(entries))
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		start := b.Len()
+		b.WriteString(e.Text)
+		end := b.Len()
+		pages = append(pages, Page{
+			Locator: e.Locator,
+			Text:    e.Text,
+			Start:   start,
+			End:     end,
+		})
+	}
+	return b.String(), pages
 }
 
 // cancellable makes a read stop at the first chunk after cancellation. io.Copy

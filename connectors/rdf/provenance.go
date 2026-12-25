@@ -113,6 +113,9 @@ var provFields = []provField{
 	{Var: "at", Pred: pAssertedAt, Optional: true,
 		Write: func(p alchemy.Provenance) (term, bool) { return lit(p.At), p.At != "" },
 		Read:  func(p *alchemy.Provenance, s string) { p.At = s }},
+	{Var: "quote", Pred: pQuote, Optional: true,
+		Write: func(p alchemy.Provenance) (term, bool) { return lit(p.Quote), p.Quote != "" },
+		Read:  func(p *alchemy.Provenance, s string) { p.Quote = s }},
 }
 
 // provPairs renders one Provenance as predicate/object pairs, ready to hang off

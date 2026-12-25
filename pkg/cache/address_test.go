@@ -146,7 +146,8 @@ func TestAddressIsStableAcrossProcessesAndArchitectures(t *testing.T) {
 	// it. It is still computed outside Go, from the encoding documented on
 	// Address, which is what the paragraph above is asserting.
 	// extract/3 invalidates entries produced by the truncated-reply parser.
-	const golden = "5dd91b01e4a7e0e5aab8e7bd037c16eec4344f053a636e36e21df082ec832251"
+	// extract/4 adds aliases, quotes, temporal bounds, and known-entity grounding.
+	const golden = "89d16620ed3134076c6f741deb8ca15c9033516148f05bfd02615c96f067d1a4"
 	if got := base().Address(); got != golden {
 		t.Fatalf("address of the pinned key = %s, want %s (an encoding change invalidates every shared entry; bump addressDomain instead)", got, golden)
 	}

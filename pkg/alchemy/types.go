@@ -172,6 +172,19 @@ type Provenance struct {
 	// added. Provenance can grow and alchemy.Counts cannot, and omitempty is
 	// the entire difference.
 	At string `json:"at,omitempty"`
+	// Quote is a verbatim excerpt from the source chunk that supports this
+	// fact. Comparable scalar with omitempty so Provenance remains usable as a
+	// map key and unset quotes do not change existing digests.
+	Quote string `json:"quote,omitempty"`
+}
+
+// KnownEntity is a pre-existing entity supplied to an extractor so mentions can
+// be grounded to canonical names and IDs instead of minting duplicate nodes.
+type KnownEntity struct {
+	ID      string   `json:"id,omitempty"`
+	Type    string   `json:"type"`
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 // Entity is a node of the returned graph.
@@ -280,6 +293,11 @@ type Relation struct {
 	// here and rendered nowhere is what let four stores each invent a different
 	// one.
 	Key string `json:"key,omitempty"`
+	// ValidFrom and ValidTo optionally bound the time interval during which
+	// this relation holds, as stated by the source (e.g. ISO-8601 date or
+	// timestamp strings).
+	ValidFrom string `json:"valid_from,omitempty"`
+	ValidTo   string `json:"valid_to,omitempty"`
 	// Attributes are whatever the source stated about the edge. The value
 	// domain is Entity.Attributes'; the argument is there and is the same one.
 	Attributes map[string]any `json:"attributes,omitempty"`
@@ -321,6 +339,9 @@ type Chunk struct {
 	Strategy string `json:"strategy"`
 	// Heading is the section this chunk sits under, when the strategy knows.
 	Heading string `json:"heading,omitempty"`
+	// Locator identifies where this chunk came from within its source — a page
+	// number, sheet name, or section path — matching Unread.Locator.
+	Locator string `json:"locator,omitempty"`
 	// Start and End are byte offsets into the source text, so a reader can find
 	// the chunk in the original.
 	Start int `json:"start"`

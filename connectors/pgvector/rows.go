@@ -16,7 +16,7 @@ var provNames = []string{
 	"prov_source", "prov_chunk", "prov_producer", "prov_deterministic", "prov_model",
 	"prov_ontology", "prov_chunking", "prov_confidence", "prov_reviewed_by", "prov_rule_set", "prov_ruled_by",
 	// The asserter and the date, for alchemy.ProducerHuman.
-	"prov_by", "prov_at",
+	"prov_by", "prov_at", "prov_quote",
 }
 
 // provRow renders one Provenance in provNames order.
@@ -34,7 +34,7 @@ func provRow(p alchemy.Provenance) []any {
 		// The asserter and the date, for alchemy.ProducerHuman: the only thing
 		// that tells a fact a named person stated from one a file happened to
 		// contain.
-		p.By, p.At,
+		p.By, p.At, p.Quote,
 	}
 }
 

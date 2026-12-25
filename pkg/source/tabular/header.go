@@ -2,8 +2,10 @@ package tabular
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
@@ -15,6 +17,13 @@ import (
 // punctuation. Removing it loses nothing, so nothing is reported.
 const bom = "\ufeff"
 
+// maxAutoHeaderScan bounds how many leading non-empty rows AutoHeader inspects
+// before choosing a header row, preserving bounded memory (§8.4).
+const maxAutoHeaderScan = 15
+
+// errEmptySource reports a table or worksheet with zero non-empty rows.
+var errEmptySource = errors.New("the source has no header row")
+
 func stripBOM(br *bufio.Reader) {
 	if head, _ := br.Peek(len(bom)); string(head) == bom {
 		_, _ = br.Discard(len(bom))
@@ -22,6 +31,95 @@ func stripBOM(br *bufio.Reader) {
 }
 
 // readHeader reads and checks the first record.
+func readHeader(source string, src rowSource) ([]string, []alchemy.Violation, error) {
+	head, _, vs, err := readHeaderWithOptions(source, src, 0, false, false)
+	return head, vs, err
+}
+
+// readHeaderWithOptions locates and validates the header row according to
+// headerRow and autoHeader. Any non-empty rows buffered past the chosen header
+// during AutoHeader scanning are returned in pending so the caller replays them
+// before streaming further from src.
+func readHeaderWithOptions(source string, src rowSource, headerRow int, autoHeader bool, padXLSX bool) ([]string, []record, []alchemy.Violation, error) {
+	if headerRow < 0 {
+		return nil, nil, nil, fmt.Errorf("invalid HeaderRow %d: must be >= 0", headerRow)
+	}
+	if headerRow > 0 {
+		seenAny := false
+		for {
+			rec, err := src.readRow()
+			if err == io.EOF {
+				if !seenAny {
+					return nil, nil, nil, errEmptySource
+				}
+				return nil, nil, nil, fmt.Errorf("the source has no header row at line %d", headerRow)
+			}
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			seenAny = true
+			if rec.line < headerRow {
+				continue
+			}
+			head, vs, err := validateHeader(source, rec.fields)
+			return head, nil, vs, err
+		}
+	}
+
+	if !autoHeader {
+		rec, err := src.readRow()
+		if err == io.EOF {
+			// "EOF" is a true description of an empty source and a useless one.
+			return nil, nil, nil, errEmptySource
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		head, vs, err := validateHeader(source, rec.fields)
+		return head, nil, vs, err
+	}
+
+	// AutoHeader: inspect up to maxAutoHeaderScan non-empty rows and pick the
+	// first row that looks like a multi-column header rather than a 1-cell
+	// title banner.
+	var buf []record
+	for len(buf) < maxAutoHeaderScan {
+		rec, err := src.readRow()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		// Copy fields because csv.Reader reuses the slice between Read calls.
+		buf = append(buf, record{
+			fields: append([]string(nil), rec.fields...),
+			line:   rec.line,
+		})
+	}
+	if len(buf) == 0 {
+		return nil, nil, nil, errEmptySource
+	}
+
+	idx := pickAutoHeader(buf)
+	head, vs, err := validateHeader(source, buf[idx].fields)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	pending := buf[idx+1:]
+	if padXLSX && len(head) > 0 {
+		for i := range pending {
+			if len(pending[i].fields) < len(head) {
+				padded := make([]string, len(head))
+				copy(padded, pending[i].fields)
+				pending[i].fields = padded
+			}
+		}
+	}
+	return head, pending, vs, nil
+}
+
+// validateHeader checks one candidate header record.
 //
 // Two failures are treated differently on purpose. A duplicated name makes
 // every mapping that refers to it undecidable — "id" would mean whichever "id"
@@ -29,17 +127,9 @@ func stripBOM(br *bufio.Reader) {
 // empty name makes a column unreferenceable rather than ambiguous: no mapping
 // can name it, nothing else in the table is affected, so the column is left out
 // and the caller is told which one.
-func readHeader(source string, src rowSource) ([]string, []alchemy.Violation, error) {
-	rec, err := src.readRow()
-	if err == io.EOF {
-		// "EOF" is a true description of an empty source and a useless one.
-		return nil, nil, fmt.Errorf("the source has no header row")
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	head := make([]string, len(rec.fields))
-	for i, h := range rec.fields {
+func validateHeader(source string, fields []string) ([]string, []alchemy.Violation, error) {
+	head := make([]string, len(fields))
+	for i, h := range fields {
 		head[i] = strings.TrimSpace(strings.TrimPrefix(h, bom))
 	}
 	var vs []alchemy.Violation
@@ -59,6 +149,96 @@ func readHeader(source string, src rowSource) ([]string, []alchemy.Violation, er
 		seen[h] = i
 	}
 	return head, vs, nil
+}
+
+// pickAutoHeader selects the first row in buf that looks like a multi-column
+// header (at least 2 distinct, mostly non-numeric column labels) rather than a
+// 1-cell title banner, a merged banner row, or a 2-cell key/value metadata row.
+// Falls back to index 0 when no row qualifies (e.g. a 1-column table).
+func pickAutoHeader(buf []record) int {
+	maxCols := 0
+	for _, r := range buf {
+		if n := countNonEmptyCells(r.fields); n > maxCols {
+			maxCols = n
+		}
+	}
+
+	// Pass 1: strict check requiring width proportional to the table's maxCols.
+	for i, r := range buf {
+		if isHeaderCandidate(r.fields, maxCols, true) {
+			return i
+		}
+	}
+	// Pass 2: relaxed width check (still requires >= 2 distinct non-numeric labels).
+	for i, r := range buf {
+		if isHeaderCandidate(r.fields, maxCols, false) {
+			return i
+		}
+	}
+	return 0
+}
+
+func countNonEmptyCells(fields []string) int {
+	n := 0
+	for _, f := range fields {
+		if strings.TrimSpace(strings.TrimPrefix(f, bom)) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func isHeaderCandidate(fields []string, maxCols int, checkWidth bool) bool {
+	seen := map[string]bool{}
+	nonEmpty := 0
+	numeric := 0
+	firstNonEmpty := ""
+	for _, raw := range fields {
+		s := strings.TrimSpace(strings.TrimPrefix(raw, bom))
+		if s == "" {
+			continue
+		}
+		if firstNonEmpty == "" {
+			firstNonEmpty = s
+		}
+		if seen[s] {
+			// Duplicate cell text (e.g. a merged title banner repeated across
+			// columns) cannot be a valid header.
+			return false
+		}
+		seen[s] = true
+		nonEmpty++
+		if looksNumeric(s) {
+			numeric++
+		}
+	}
+	if nonEmpty < 2 {
+		return false
+	}
+	// Reject a 2-cell key/value metadata banner ("Project:", "Apollo") when
+	// wider rows exist below it.
+	if nonEmpty == 2 && maxCols > 2 && (strings.HasSuffix(firstNonEmpty, ":") || strings.HasSuffix(firstNonEmpty, "：")) {
+		return false
+	}
+	if checkWidth && maxCols >= 3 && nonEmpty*2 < maxCols {
+		return false
+	}
+	// Reject rows that are predominantly numeric values rather than labels.
+	if numeric*2 > nonEmpty {
+		return false
+	}
+	return true
+}
+
+func looksNumeric(s string) bool {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(s), ",", "")
+	cleaned = strings.TrimPrefix(cleaned, "$")
+	cleaned = strings.TrimSuffix(cleaned, "%")
+	if cleaned == "" {
+		return false
+	}
+	_, err := strconv.ParseFloat(cleaned, 64)
+	return err == nil
 }
 
 // columnIndex maps a name to its position. Unnamed columns are absent from it,

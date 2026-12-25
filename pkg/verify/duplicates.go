@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 )
@@ -110,7 +111,7 @@ import (
 // one that looks fine and dies at volume: each entity looks up the handful of
 // whole-word affixes of its own name, so a job costs its total word count and
 // not the square of its node count.
-func duplicates(entities []alchemy.Entity) []alchemy.Duplicate {
+func duplicates(entities []alchemy.Entity, known []alchemy.KnownEntity) []alchemy.Duplicate {
 	// First writer wins per key, the way canonicalise and the conflict slots
 	// already resolve it. A corpus that somehow holds a thousand nodes under
 	// one name asks one question about each newcomer, not half a million.
@@ -127,6 +128,9 @@ func duplicates(entities []alchemy.Entity) []alchemy.Duplicate {
 	// the other name — "package document package" — would otherwise arrive as
 	// the same question twice.
 	said := make(map[string]bool)
+	alreadySaid := func(a, b string) bool {
+		return said[a+"\x00"+b] || said[b+"\x00"+a]
+	}
 	for _, e := range entities {
 		typ := foldKey(e.Type)
 		// The exact name is looked up in the same map the affixes are, because
@@ -145,7 +149,7 @@ func duplicates(entities []alchemy.Entity) []alchemy.Duplicate {
 			// extractor, which is name_affix's business below.
 			if j, ok := first[typ+"\x00"+name]; ok {
 				held := entities[j]
-				if held.ID != e.ID && held.Provenance.Producer != e.Provenance.Producer && !said[held.ID+"\x00"+e.ID] {
+				if held.ID != e.ID && held.Provenance.Producer != e.Provenance.Producer && !alreadySaid(held.ID, e.ID) {
 					said[held.ID+"\x00"+e.ID] = true
 					out = append(out, sameName(held, e))
 				}
@@ -162,7 +166,7 @@ func duplicates(entities []alchemy.Entity) []alchemy.Duplicate {
 				continue
 			}
 			held := entities[j]
-			if held.ID == e.ID || said[held.ID+"\x00"+e.ID] || said[e.ID+"\x00"+held.ID] {
+			if held.ID == e.ID || alreadySaid(held.ID, e.ID) {
 				continue
 			}
 			said[held.ID+"\x00"+e.ID] = true
@@ -177,13 +181,108 @@ func duplicates(entities []alchemy.Entity) []alchemy.Duplicate {
 			// The same id is already one node, whatever two records call it;
 			// two records under one id disagreeing about a name is a conflict
 			// and is reported as one.
-			if short.ID == e.ID || said[short.ID+"\x00"+e.ID] || said[e.ID+"\x00"+short.ID] {
+			if short.ID == e.ID || alreadySaid(short.ID, e.ID) {
 				continue
 			}
 			said[short.ID+"\x00"+e.ID] = true
 			out = append(out, candidate(short, e, stem))
 		}
 	}
+
+	if len(known) > 0 {
+		knownEnts := make([]alchemy.Entity, len(known))
+		knownByName := make(map[string]int, len(known))
+		knownByAlias := make(map[string]int)
+		for i, k := range known {
+			ke := knownAsEntity(k)
+			knownEnts[i] = ke
+			typ := foldKey(ke.Type)
+			if name := foldKey(ke.Name); name != "" {
+				nk := typ + "\x00" + name
+				if _, seen := knownByName[nk]; !seen {
+					knownByName[nk] = i
+				}
+			}
+			for _, alias := range aliasKeys(ke) {
+				ak := typ + "\x00" + alias
+				if _, seen := knownByAlias[ak]; !seen {
+					knownByAlias[ak] = i
+				}
+			}
+		}
+
+		for _, e := range entities {
+			typ := foldKey(e.Type)
+			name := foldKey(e.Name)
+			// Alias grounding runs first so it suppresses lower signals for the
+			// same pair.
+			if name != "" {
+				if j, ok := knownByAlias[typ+"\x00"+name]; ok {
+					ke := knownEnts[j]
+					if ke.ID != e.ID && !alreadySaid(ke.ID, e.ID) {
+						said[ke.ID+"\x00"+e.ID] = true
+						out = append(out, aliased(ke, e, name))
+					}
+				}
+			}
+			for _, alias := range aliasKeys(e) {
+				if j, ok := knownByName[typ+"\x00"+alias]; ok {
+					ke := knownEnts[j]
+					if ke.ID != e.ID && !alreadySaid(ke.ID, e.ID) {
+						said[ke.ID+"\x00"+e.ID] = true
+						out = append(out, aliased(ke, e, alias))
+					}
+				}
+				if j, ok := knownByAlias[typ+"\x00"+alias]; ok {
+					ke := knownEnts[j]
+					if ke.ID != e.ID && !alreadySaid(ke.ID, e.ID) {
+						said[ke.ID+"\x00"+e.ID] = true
+						out = append(out, aliased(ke, e, alias))
+					}
+				}
+			}
+			if name != "" {
+				if j, ok := knownByName[typ+"\x00"+name]; ok {
+					ke := knownEnts[j]
+					if ke.ID != e.ID && !alreadySaid(ke.ID, e.ID) {
+						said[ke.ID+"\x00"+e.ID] = true
+						out = append(out, sameName(ke, e))
+					}
+				}
+			}
+			for _, stem := range affixes(name) {
+				j, ok := knownByName[typ+"\x00"+stem]
+				if !ok {
+					continue
+				}
+				ke := knownEnts[j]
+				if ke.ID == e.ID || alreadySaid(ke.ID, e.ID) {
+					continue
+				}
+				said[ke.ID+"\x00"+e.ID] = true
+				out = append(out, candidate(ke, e, stem))
+			}
+		}
+
+		// Also catch when a known entity's name is an affix extension of a
+		// shorter extracted entity name.
+		for _, ke := range knownEnts {
+			typ := foldKey(ke.Type)
+			for _, stem := range affixes(foldKey(ke.Name)) {
+				j, ok := first[typ+"\x00"+stem]
+				if !ok {
+					continue
+				}
+				short := entities[j]
+				if short.ID == ke.ID || alreadySaid(short.ID, ke.ID) {
+					continue
+				}
+				said[short.ID+"\x00"+ke.ID] = true
+				out = append(out, candidate(short, ke, stem))
+			}
+		}
+	}
+
 	// Ordered by what the evidence IS, strongest first, and §5c's ranking is
 	// the whole of the reason. A reviewer works a queue top to bottom, and the
 	// question somebody already answered in words — "also known as" — is worth
@@ -194,6 +293,24 @@ func duplicates(entities []alchemy.Entity) []alchemy.Duplicate {
 		return signalRank(out[i].Signal) < signalRank(out[j].Signal)
 	})
 	return out
+}
+
+func knownAsEntity(k alchemy.KnownEntity) alchemy.Entity {
+	id := k.ID
+	if id == "" {
+		id = foldKey(k.Type) + ":" + foldKey(k.Name)
+	}
+	return alchemy.Entity{
+		ID:      id,
+		Type:    k.Type,
+		Name:    k.Name,
+		Aliases: k.Aliases,
+		Provenance: alchemy.Provenance{
+			Source:   "known_entities",
+			Chunk:    -1,
+			Producer: alchemy.ProducerGraphImport,
+		},
+	}
 }
 
 // signalRank orders the signals by how much of the question the evidence has
@@ -225,8 +342,17 @@ func signalRank(s alchemy.DuplicateSignal) int {
 func affixes(name string) []string {
 	words := strings.Fields(name)
 	if len(words) < 2 {
-		// A one-word name has no proper affix. It can still be the short side
-		// of a pair; the longer name is what looks it up.
+		// Unspaced CJK names carry qualifiers without whitespace ("1号热锻压机"
+		// vs "热锻压机", "热锻压机设备" vs "热锻压机"). Generate proper rune
+		// prefixes and suffixes when the name contains Han runes and has at
+		// least 3 runes, keeping stems >= 2 runes with at least one Han rune
+		// and refusing splits inside an ASCII digit or letter run so "压机1"
+		// never matches "压机10".
+		if len(words) == 1 && containsHan(words[0]) {
+			return cjkAffixes(words[0])
+		}
+		// A one-word non-CJK name has no proper affix. It can still be the
+		// short side of a pair; the longer name is what looks it up.
 		return nil
 	}
 	out := make([]string, 0, 2*(len(words)-1))
@@ -235,6 +361,68 @@ func affixes(name string) []string {
 	}
 	for i := 1; i < len(words); i++ {
 		out = append(out, strings.Join(words[i:], " "))
+	}
+	return out
+}
+
+func containsHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHanRunes(rs []rune) bool {
+	for _, r := range rs {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIDigit(r rune) bool {
+	return r >= '0' && r <= '9'
+}
+
+func isASCIILetter(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+func splitsASCIIRun(a, b rune) bool {
+	return (isASCIIDigit(a) && isASCIIDigit(b)) || (isASCIILetter(a) && isASCIILetter(b))
+}
+
+func cjkAffixes(name string) []string {
+	runes := []rune(name)
+	n := len(runes)
+	if n < 3 {
+		return nil
+	}
+	out := make([]string, 0, 2*(n-2))
+	// Proper prefixes, longest first.
+	for i := n - 1; i >= 2; i-- {
+		stem := runes[:i]
+		if !hasHanRunes(stem) {
+			continue
+		}
+		if splitsASCIIRun(stem[len(stem)-1], runes[i]) {
+			continue
+		}
+		out = append(out, string(stem))
+	}
+	// Proper suffixes, longest first.
+	for i := 1; i <= n-2; i++ {
+		stem := runes[i:]
+		if !hasHanRunes(stem) {
+			continue
+		}
+		if splitsASCIIRun(runes[i-1], stem[0]) {
+			continue
+		}
+		out = append(out, string(stem))
 	}
 	return out
 }
@@ -291,7 +479,13 @@ func addedWords(long, stem string) string {
 	if extra, cut := strings.CutPrefix(long, stem+" "); cut {
 		return fmt.Sprintf("the trailing %q", extra)
 	}
-	extra := strings.TrimSuffix(long, " "+stem)
+	if extra, cut := strings.CutSuffix(long, " "+stem); cut {
+		return fmt.Sprintf("the leading %q", extra)
+	}
+	if extra, cut := strings.CutPrefix(long, stem); cut {
+		return fmt.Sprintf("the trailing %q", extra)
+	}
+	extra := strings.TrimSuffix(long, stem)
 	return fmt.Sprintf("the leading %q", extra)
 }
 

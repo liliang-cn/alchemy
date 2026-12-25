@@ -65,13 +65,34 @@ func provenanceFor(c alchemy.Chunk, opts Options, confidence float64) alchemy.Pr
 func entitiesOf(c alchemy.Chunk, r reply, opts Options) []alchemy.Entity {
 	out := make([]alchemy.Entity, 0, len(r.Entities))
 	for _, e := range r.Entities {
+		prov := provenanceFor(c, opts, e.Confidence)
+		prov.Quote = strings.TrimSpace(e.Quote)
 		out = append(out, alchemy.Entity{
 			ID:         entityID(e.Type, e.Name),
 			Type:       e.Type,
 			Name:       e.Name,
 			Attributes: e.Attributes,
-			Provenance: provenanceFor(c, opts, e.Confidence),
+			Aliases:    cleanAliases(e.Aliases, e.Name),
+			Provenance: prov,
 		})
+	}
+	return out
+}
+
+func cleanAliases(aliases []string, selfName string) []string {
+	if len(aliases) == 0 {
+		return nil
+	}
+	seen := map[string]bool{"": true, foldKey(selfName): true}
+	var out []string
+	for _, a := range aliases {
+		a = strings.TrimSpace(a)
+		k := foldKey(a)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, a)
 	}
 	return out
 }
@@ -119,11 +140,29 @@ func (m *merger) add(e alchemy.Entity) {
 	if !ok {
 		cp := e
 		cp.Attributes = copyAttributes(e.Attributes)
+		if len(e.Aliases) > 0 {
+			cp.Aliases = append([]string(nil), e.Aliases...)
+		}
 		m.byID[e.ID] = &cp
 		m.order = append(m.order, e.ID)
 		n := foldKey(e.Name)
 		m.byName[n] = append(m.byName[n], e.ID)
 		return
+	}
+	if len(e.Aliases) > 0 {
+		seen := map[string]bool{"": true, foldKey(cur.Name): true}
+		for _, a := range cur.Aliases {
+			seen[foldKey(a)] = true
+		}
+		for _, a := range e.Aliases {
+			a = strings.TrimSpace(a)
+			k := foldKey(a)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			cur.Aliases = append(cur.Aliases, a)
+		}
 	}
 	// Sorted, because map order is random and this loop can append conflicts:
 	// a result whose Conflicts slice reorders between two runs of the same
@@ -233,12 +272,16 @@ func relationsOf(c alchemy.Chunk, r reply, opts Options) []alchemy.Relation {
 		// edge is invisible; a dangling one is a line in a report.
 		from, _ := endOf(rr.From, rr.FromType)
 		to, _ := endOf(rr.To, rr.ToType)
+		prov := provenanceFor(c, opts, rr.Confidence)
+		prov.Quote = strings.TrimSpace(rr.Quote)
 		out = append(out, alchemy.Relation{
 			From:       localEnd(from),
 			To:         localEnd(to),
 			Type:       rr.Type,
+			ValidFrom:  strings.TrimSpace(rr.ValidFrom),
+			ValidTo:    strings.TrimSpace(rr.ValidTo),
 			Attributes: copyAttributes(rr.Attributes),
-			Provenance: provenanceFor(c, opts, rr.Confidence),
+			Provenance: prov,
 		})
 	}
 	return out
@@ -306,7 +349,7 @@ func (m *merger) resolveID(id string) string {
 // looking for a node. It is a gap, and it is named as one rather than papered
 // over with the nearest kind.
 func (m *merger) addRelation(r alchemy.Relation) {
-	key := r.From + "\x00" + foldKey(r.Type) + "\x00" + r.To
+	key := r.From + "\x00" + foldKey(r.Type) + "\x00" + r.To + "\x00" + r.ValidFrom + "\x00" + r.ValidTo
 	cur, ok := m.relByKey[key]
 	if !ok {
 		cp := r

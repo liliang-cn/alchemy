@@ -24,10 +24,12 @@ func (r *run) verify() verify.Report {
 	r.stage = stageVerify
 	r.emit(Event{Kind: EventStage, Stage: stageVerify})
 	rep := verify.Check(verify.Input{
-		Entities:   r.entities,
-		Relations:  r.relations,
-		Vocabulary: r.vocabulary,
-		OntologyID: r.ontologyID,
+		Entities:      r.entities,
+		Relations:     r.relations,
+		Vocabulary:    r.vocabulary,
+		OntologyID:    r.ontologyID,
+		KnownEntities: r.req.KnownEntities,
+		Chunks:        r.chunks,
 	})
 	// Check returns the graph with types canonicalised, which is what the rest
 	// of the job carries: a graph holding Cluster, cluster and CLUSTER is one

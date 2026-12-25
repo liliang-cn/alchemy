@@ -122,6 +122,70 @@ func TestReadDOCXImageOnlyReportsUnreadWithoutOCRAndUsesOCRWhenSupplied(t *testi
 	}
 }
 
+func TestReadDOCXMixedMedia(t *testing.T) {
+	docXML := `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>System Architecture</w:t></w:r></w:p>
+  </w:body>
+</w:document>`
+
+	data := buildZip(t, map[string][]byte{
+		"word/document.xml":      []byte(docXML),
+		"word/media/diagram.png": []byte("\x89PNG\r\n\x1a\nfake"),
+	})
+
+	t.Run("default ignores embedded media when text is present", func(t *testing.T) {
+		ocr := &docxStubOCR{name: "vision-1", out: "Diagram Box A"}
+		res, err := Read(context.Background(), "spec.docx", bytes.NewReader(data), ocr)
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		if res.Text != "System Architecture" {
+			t.Fatalf("Text = %q, want System Architecture", res.Text)
+		}
+		if len(res.ModelCalls) != 0 || len(res.Unread) != 0 {
+			t.Fatalf("unexpected ModelCalls=%+v Unread=%+v", res.ModelCalls, res.Unread)
+		}
+	})
+
+	t.Run("OCRMixedMedia with OCR appends image text", func(t *testing.T) {
+		ocr := &docxStubOCR{name: "vision-1", out: "Diagram Box A"}
+		res, err := ReadWithOptions(context.Background(), "spec.docx", bytes.NewReader(data), Options{
+			OCR:           ocr,
+			OCRMixedMedia: true,
+		})
+		if err != nil {
+			t.Fatalf("ReadWithOptions: %v", err)
+		}
+		want := "System Architecture\n\nDiagram Box A"
+		if res.Text != want {
+			t.Fatalf("Text = %q, want %q", res.Text, want)
+		}
+		if len(res.ModelCalls) != 1 || res.ModelCalls[0].Model != "vision-1" || res.ModelCalls[0].Calls != 1 {
+			t.Fatalf("ModelCalls = %+v", res.ModelCalls)
+		}
+		if len(res.Unread) != 0 {
+			t.Fatalf("unexpected Unread: %+v", res.Unread)
+		}
+	})
+
+	t.Run("OCRMixedMedia without OCR reports embedded image unread", func(t *testing.T) {
+		res, err := ReadWithOptions(context.Background(), "spec.docx", bytes.NewReader(data), Options{
+			OCRMixedMedia: true,
+		})
+		if err != nil {
+			t.Fatalf("ReadWithOptions: %v", err)
+		}
+		if res.Text != "System Architecture" {
+			t.Fatalf("Text = %q, want System Architecture", res.Text)
+		}
+		if len(res.Unread) != 1 || res.Unread[0].Locator != "word/media/diagram.png" {
+			t.Fatalf("Unread = %+v, want word/media/diagram.png", res.Unread)
+		}
+	})
+}
+
 func TestReadDOCXRefusesNonDOCXZip(t *testing.T) {
 	data := buildZip(t, map[string][]byte{"notes.txt": []byte("hello")})
 	_, err := Read(context.Background(), "archive.zip", bytes.NewReader(data), nil)

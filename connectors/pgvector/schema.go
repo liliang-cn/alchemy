@@ -42,13 +42,14 @@ const provDDL = `
 	-- than a missing one -- which is also what lets the ALTERs below add them
 	-- to a schema created before they existed without rewriting a single row.
 	prov_by            text NOT NULL DEFAULT '',
-	prov_at            text NOT NULL DEFAULT ''`
+	prov_at            text NOT NULL DEFAULT '',
+	prov_quote         text NOT NULL DEFAULT ''`
 
 // provCols is the same list as a projection, in the same order, for COPY and
 // for the reads that rebuild an alchemy.Provenance.
 const provCols = `prov_source, prov_chunk, prov_producer, prov_deterministic, prov_model, ` +
 	`prov_ontology, prov_chunking, prov_confidence, prov_reviewed_by, prov_rule_set, prov_ruled_by, ` +
-	`prov_by, prov_at`
+	`prov_by, prov_at, prov_quote`
 
 // State is what a load row says about itself.
 const (
@@ -185,6 +186,7 @@ var aliasAdded = []string{`aliases text[]`}
 var provAdded = []string{
 	`prov_by text NOT NULL DEFAULT ''`,
 	`prov_at text NOT NULL DEFAULT ''`,
+	`prov_quote text NOT NULL DEFAULT ''`,
 }
 
 func (l *Loader) ddl() []string {

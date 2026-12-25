@@ -147,6 +147,24 @@ type Request struct {
 	// states is a mapping nobody guessed, and the run makes no model call and
 	// records no Guess.
 	Mapping *tabular.Mapping
+	// KnownEntities supplies pre-existing canonical entities so extraction and
+	// verification can ground mentions to existing names instead of minting
+	// duplicate nodes.
+	KnownEntities []alchemy.KnownEntity
+	// Base is an optional prior extraction result whose unchanged chunks may be
+	// reused directly without calling the LLM.
+	Base *alchemy.Result
+	// ReuseAcrossOntology allows Base chunk reuse even when the base records'
+	// Provenance.Ontology differs from the current ontology ID, provided every
+	// reused record is still valid under the current vocabulary.
+	ReuseAcrossOntology bool
+	// OCRMixedMedia enables OCR (or Unread reporting when OCR is nil) for
+	// images embedded inside documents that already contain a text layer.
+	OCRMixedMedia bool
+	// Tabular configures worksheet selection, header detection, and merged-cell
+	// propagation for tabular sources. If Tabular.Mapping is nil and Mapping is
+	// set, Mapping is used.
+	Tabular tabular.Options
 }
 
 // Run executes the whole job and returns the graph.

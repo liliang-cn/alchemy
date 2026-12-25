@@ -12,8 +12,8 @@ replace github.com/liliang-cn/alchemy => ../..
 replace github.com/liliang-cn/alchemy/connectors => ../../connectors
 
 require (
-	github.com/liliang-cn/alchemy v0.10.1
-	github.com/liliang-cn/alchemy/connectors v0.10.1
+	github.com/liliang-cn/alchemy v0.11.0
+	github.com/liliang-cn/alchemy/connectors v0.11.0
 	github.com/liliang-cn/cortexdb/v2 v2.186.0
 )
 

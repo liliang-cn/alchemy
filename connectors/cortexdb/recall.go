@@ -284,6 +284,7 @@ func provenanceFrom(meta map[string]interface{}, pre string) alchemy.Provenance 
 		RuledBy:    prop(meta, pre+keyRuledBy),
 		By:         prop(meta, pre+keyBy),
 		At:         prop(meta, pre+keyAt),
+		Quote:      prop(meta, pre+keyQuote),
 	}
 	if n, err := strconv.Atoi(prop(meta, pre+keyChunk)); err == nil {
 		p.Chunk = n

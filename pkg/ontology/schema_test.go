@@ -115,4 +115,37 @@ func TestExtractionSchemaAndStrictEnums(t *testing.T) {
 	if !strings.Contains(string(sb), `"enum":["OWNS"]`) {
 		t.Fatalf("strict schema missing relation enum: %s", sb)
 	}
+
+	// Verify optional quote on entities and optional quote/valid_from/valid_to on relations
+	// in both standard and strict schemas.
+	for name, schema := range map[string]map[string]any{
+		"standard": standard,
+		"strict":   strict,
+	} {
+		props := schema["properties"].(map[string]any)
+
+		entItems := props["entities"].(map[string]any)["items"].(map[string]any)
+		entProps := entItems["properties"].(map[string]any)
+		if q, ok := entProps["quote"].(map[string]any); !ok || q["type"] != "string" {
+			t.Fatalf("%s schema missing string quote property on entities: %+v", name, entProps)
+		}
+		for _, req := range entItems["required"].([]string) {
+			if req == "quote" {
+				t.Fatalf("%s schema must keep entity quote optional", name)
+			}
+		}
+
+		relItems := props["relations"].(map[string]any)["items"].(map[string]any)
+		relProps := relItems["properties"].(map[string]any)
+		for _, field := range []string{"quote", "valid_from", "valid_to"} {
+			if f, ok := relProps[field].(map[string]any); !ok || f["type"] != "string" {
+				t.Fatalf("%s schema missing string %q property on relations: %+v", name, field, relProps)
+			}
+			for _, req := range relItems["required"].([]string) {
+				if req == field {
+					t.Fatalf("%s schema must keep relation %q optional", name, field)
+				}
+			}
+		}
+	}
 }
