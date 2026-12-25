@@ -34,6 +34,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 
@@ -47,10 +48,24 @@ type Options struct {
 	// sniff it (see sniff.go), and a sniff that cannot decide is an error
 	// rather than a pick. Ignored for .xlsx workbooks.
 	Delimiter rune
-	// Sheet names the worksheet to read from an .xlsx workbook. Empty reads
-	// the workbook's first sheet; a name that does not match any sheet is an
-	// error rather than a silent fallback. Ignored for CSV/TSV sources.
+	// Sheet names the worksheet(s) to read from an .xlsx workbook. Empty reads
+	// the workbook's first sheet; "*" reads every non-empty worksheet in
+	// workbook order; a comma-separated list (e.g. "BOM,Parts") reads every
+	// matching non-empty worksheet in workbook order. A name that does not match
+	// any sheet is an error rather than a silent fallback. Ignored for CSV/TSV.
 	Sheet string
+	// HeaderRow is the 1-indexed row number to treat as the header row,
+	// skipping banner or title rows before it. Zero uses the first non-empty
+	// row unless AutoHeader is true.
+	HeaderRow int
+	// AutoHeader, when true and HeaderRow == 0, inspects up to the first 15
+	// non-empty rows and selects the first row that looks like a multi-column
+	// header rather than a 1-cell title banner.
+	AutoHeader bool
+	// FillMerged, when true on .xlsx workbooks, parses <mergeCells> in each
+	// worksheet and propagates the top-left cell value across every cell in
+	// each merged range. Ignored for CSV/TSV sources.
+	FillMerged bool
 	// Mapping, when supplied, is used verbatim: no model is called and the
 	// result carries no Guess, because nothing was guessed.
 	Mapping *Mapping
@@ -99,7 +114,7 @@ type Result struct {
 	ModelCalls []alchemy.ModelCall
 }
 
-// Read turns a delimited table into entities and relations.
+// Read turns a delimited table or .xlsx workbook into entities and relations.
 //
 // The source is streamed: at most a bounded window of it is ever held, and rows
 // are converted one at a time (DESIGN.md §8.4).
@@ -108,69 +123,116 @@ type Result struct {
 // for before the failure. §7.2: cost is never hidden, and a failed job that
 // reports no calls makes an expensive retry look free.
 func Read(ctx context.Context, source string, r io.Reader, opts Options) (Result, error) {
+	if opts.HeaderRow < 0 {
+		return Result{}, sourceErr(source, fmt.Errorf("invalid HeaderRow %d: must be >= 0", opts.HeaderRow))
+	}
 	br := bufio.NewReaderSize(r, sniffWindow)
 
-	var src rowSource
-	var setWidth func(int)
 	if isZIPPrefix(br) {
-		xs, cleanup, err := openXLSX(ctx, br, opts.Sheet)
-		if err != nil {
-			return Result{}, sourceErr(source, err)
-		}
-		defer cleanup()
-		src = xs
-		setWidth = xs.setWidth
-	} else {
-		stripBOM(br)
-		delim := opts.Delimiter
-		if delim == 0 {
-			var err error
-			if delim, err = sniff(br); err != nil {
-				return Result{}, sourceErr(source, err)
-			}
-		}
-		cr := csv.NewReader(br)
-		cr.Comma = delim
-		// The record length is checked against the header in rows() rather than by
-		// encoding/csv, so that a row of the wrong width can be reported and skipped
-		// instead of ending the read.
-		cr.FieldsPerRecord = -1
-		// The record slice is reused between rows; nothing here keeps one past the
-		// row it belongs to, and the sample is copied before it is held (§8.4).
-		cr.ReuseRecord = true
-		src = csvSource{cr: cr}
+		return readXLSX(ctx, source, br, opts)
 	}
 
-	head, headVs, err := readHeader(source, src)
+	stripBOM(br)
+	delim := opts.Delimiter
+	if delim == 0 {
+		var err error
+		if delim, err = sniff(br); err != nil {
+			return Result{}, sourceErr(source, err)
+		}
+	}
+	cr := csv.NewReader(br)
+	cr.Comma = delim
+	// The record length is checked against the header in rows() rather than by
+	// encoding/csv, so that a row of the wrong width can be reported and skipped
+	// instead of ending the read.
+	cr.FieldsPerRecord = -1
+	// The record slice is reused between rows; nothing here keeps one past the
+	// row it belongs to, and the sample is copied before it is held (§8.4).
+	cr.ReuseRecord = true
+
+	var res Result
+	seen := newIDs()
+	named := newReferenced()
+	if err := readTable(ctx, source, csvSource{cr: cr}, nil, false, opts, seen, named, &res); err != nil {
+		return res, err
+	}
+	named.flush(seen, &res)
+	return res, nil
+}
+
+func readXLSX(ctx context.Context, source string, r io.Reader, opts Options) (Result, error) {
+	wb, cleanup, err := openXLSXWorkbook(ctx, r, opts.Sheet)
 	if err != nil {
 		return Result{}, sourceErr(source, err)
+	}
+	defer cleanup()
+
+	var res Result
+	seen := newIDs()
+	named := newReferenced()
+	sheetsRead := 0
+
+	for _, sheet := range wb.sheets {
+		sheetSource := source
+		if wb.multi {
+			sheetSource = source + "#" + sheet.name
+		}
+		xs, closeSheet, err := wb.openSheet(ctx, sheet, opts.FillMerged)
+		if err != nil {
+			return res, sourceErr(sheetSource, err)
+		}
+		err = readTable(ctx, sheetSource, xs, xs.setWidth, true, opts, seen, named, &res)
+		closeSheet()
+		if err != nil {
+			if wb.multi && errors.Is(err, errEmptySource) {
+				continue
+			}
+			return res, err
+		}
+		sheetsRead++
+	}
+
+	if wb.multi && sheetsRead == 0 {
+		return res, sourceErr(source, errEmptySource)
+	}
+	named.flush(seen, &res)
+	return res, nil
+}
+
+func readTable(ctx context.Context, source string, src rowSource, setWidth func(int), isXLSX bool,
+	opts Options, seen *ids, refs *referenced, res *Result) error {
+
+	head, pending, headVs, err := readHeaderWithOptions(source, src, opts.HeaderRow, opts.AutoHeader, isXLSX)
+	if err != nil {
+		return sourceErr(source, err)
 	}
 	if setWidth != nil {
 		setWidth(len(head))
 	}
 	prov := alchemy.Provenance{Source: source, Chunk: -1, Producer: alchemy.ProducerTabular}
-	res := Result{Violations: headVs}
-	rd := &reader{src: src}
+	res.Violations = append(res.Violations, headVs...)
+	rd := &reader{pending: pending, src: src}
 
 	m := opts.Mapping
 	if m == nil {
 		if opts.LLM == nil {
-			return Result{}, sourceErr(source, fmt.Errorf("no mapping supplied and no model to infer one"))
+			return sourceErr(source, fmt.Errorf("no mapping supplied and no model to infer one"))
 		}
 		// Before the call, not after: the answer to a prompt that says both
 		// "use ONLY these types" and "the caller believes a row is an
 		// Inventory" is not worth paying for, and §7.2 counts what was paid.
 		hint, err := checkHint(opts.Vocabulary, opts.EntityHint)
 		if err != nil {
-			return Result{}, sourceErr(source, err)
+			return sourceErr(source, err)
 		}
-		opts.EntityHint = hint
+		sheetOpts := opts
+		sheetOpts.EntityHint = hint
 		samples, err := sample(rd, sampleRows)
 		if err != nil {
-			return Result{}, sourceErr(source, err)
+			return sourceErr(source, err)
 		}
-		rd.pending = samples
-		inferred, p, call, err := inferMapping(ctx, source, named(head), samples, opts)
+		rd.pending = append(samples, rd.pending...)
+		inferred, p, call, err := inferMapping(ctx, source, named(head), samples, sheetOpts)
 		// The call was made whether or not it answered, so it is recorded before
 		// anything can return. DESIGN.md §7.2: cost is not optimised for, but it
 		// is never hidden — and a failure that reports no call makes a job that
@@ -178,23 +240,23 @@ func Read(ctx context.Context, source string, r io.Reader, opts Options) (Result
 		// carries the result for that reason, error or not.
 		res.ModelCalls = append(res.ModelCalls, call)
 		if err != nil {
-			return res, err
+			return err
 		}
 		m = inferred
 		prov.Model = call.Model
 		prov.Confidence = p.Confidence
 		if err := validate(m, head); err != nil {
-			return res, fmt.Errorf("tabular: %s: the model's mapping cannot be applied to this table: %w", source, err)
+			return fmt.Errorf("tabular: %s: the model's mapping cannot be applied to this table: %w", source, err)
 		}
-		res.Guesses = guessesFor(source, named(head), m, p, prov, opts.Vocabulary)
+		res.Guesses = append(res.Guesses, guessesFor(source, named(head), m, p, prov, sheetOpts.Vocabulary)...)
 	} else if err := validate(m, head); err != nil {
-		return Result{}, fmt.Errorf("tabular: %s: the supplied mapping cannot be applied to this table: %w", source, err)
+		return fmt.Errorf("tabular: %s: the supplied mapping cannot be applied to this table: %w", source, err)
 	}
 
-	if err := rows(source, rd, head, m, prov, &res); err != nil {
-		return res, sourceErr(source, err)
+	if err := rowsInto(source, rd, head, m, prov, seen, refs, res); err != nil {
+		return sourceErr(source, err)
 	}
-	return res, nil
+	return nil
 }
 
 // sourceErr names the file. A pipeline reads many sources, and an error that

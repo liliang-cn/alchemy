@@ -103,8 +103,11 @@ func (r *run) extract(ctx context.Context) error {
 				// about. The extractor asks this per chunk, so a rule recorded
 				// while this source is being read applies to the rest of it.
 				// See standing.go.
-				Standing:    r.standing(),
-				Concurrency: perDoc,
+				Standing:            r.standing(),
+				Concurrency:         perDoc,
+				KnownEntities:       r.req.KnownEntities,
+				Base:                r.req.Base,
+				ReuseAcrossOntology: r.req.ReuseAcrossOntology,
 			})
 			out[i] = outcome{res: res, err: err}
 		}(i, d)

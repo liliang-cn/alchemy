@@ -72,6 +72,7 @@ func TestProvenanceSurvivesTheRoundTripFieldForField(t *testing.T) {
 		Model: "gemini-3.6-flash-high", Ontology: "sds@3", Chunking: "heading",
 		Confidence: 0.82, ReviewedBy: "ana@example.com", RuleSet: "rs-9f21",
 		RuledBy: "authored/violation/type=Flag", By: "liliang", At: "2026-08-30T00:00:00Z",
+		Quote: "SuperAI uses CortexDB.",
 	}
 
 	// The store, as SPARQL would hand it back: one binding per predicate that

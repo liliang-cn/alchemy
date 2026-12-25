@@ -8,6 +8,7 @@ import (
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 	"github.com/liliang-cn/alchemy/pkg/job"
 	"github.com/liliang-cn/alchemy/pkg/review"
+	"github.com/liliang-cn/alchemy/pkg/wire"
 	alchemyv1 "github.com/liliang-cn/alchemy/proto/alchemy/v1"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -24,7 +25,7 @@ var jobIDKey = regexp.MustCompile(`^[A-Za-z0-9._~@-]{1,128}$`)
 // caller's idempotency key has to be that ID for a retry to collide with the
 // job it is retrying.
 func (s *Server) CreateJob(ctx context.Context, req *alchemyv1.CreateJobRequest) (*alchemyv1.Job, error) {
-	spec, err := s.specOf(req)
+	spec, err := s.specOf(ctx, req)
 	if err != nil {
 		return nil, wireError(err)
 	}
@@ -59,7 +60,7 @@ func (s *Server) CreateJob(ctx context.Context, req *alchemyv1.CreateJobRequest)
 // Everything refused here is refused because it could not be a valid request
 // for any state of the world, which is what separates InvalidArgument from
 // FailedPrecondition in errors.go.
-func (s *Server) specOf(req *alchemyv1.CreateJobRequest) (JobSpec, error) {
+func (s *Server) specOf(ctx context.Context, req *alchemyv1.CreateJobRequest) (JobSpec, error) {
 	if len(req.GetSourceIds()) == 0 {
 		return JobSpec{}, invalid("create: a job with no sources has nothing to import")
 	}
@@ -82,6 +83,17 @@ func (s *Server) specOf(req *alchemyv1.CreateJobRequest) (JobSpec, error) {
 	}
 	if req.GetChunking().GetOverlap() < 0 {
 		return JobSpec{}, invalid("create: chunk overlap cannot be negative")
+	}
+	if req.GetTabular().GetHeaderRow() < 0 {
+		return JobSpec{}, invalid("create: tabular header_row cannot be negative")
+	}
+	var base *alchemy.Result
+	if baseID := req.GetBaseJobId(); baseID != "" {
+		res, err := s.finished(ctx, baseID)
+		if err != nil {
+			return JobSpec{}, err
+		}
+		base = &res
 	}
 	if req.GetReview().GetAllInferred() && !req.GetReview().GetEnabled() {
 		// Refused rather than ignored: a caller who asked for every record to
@@ -134,6 +146,16 @@ func (s *Server) specOf(req *alchemyv1.CreateJobRequest) (JobSpec, error) {
 			MinConfidence: req.GetReview().GetMinConfidence(),
 			All:           req.GetReview().GetAllInferred(),
 			Rules:         rules,
+		},
+		KnownEntities:       wire.Each(req.GetKnownEntities(), wire.KnownEntityFromProto),
+		Base:                base,
+		ReuseAcrossOntology: req.GetReuseAcrossOntology(),
+		OCRMixedMedia:       req.GetOcrMixedMedia(),
+		Tabular: TabularOptions{
+			Sheet:      req.GetTabular().GetSheet(),
+			HeaderRow:  int(req.GetTabular().GetHeaderRow()),
+			AutoHeader: req.GetTabular().GetAutoHeader(),
+			FillMerged: req.GetTabular().GetFillMerged(),
 		},
 	}, nil
 }

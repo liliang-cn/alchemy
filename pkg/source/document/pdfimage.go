@@ -29,6 +29,28 @@ type pageImage struct {
 	mediaType string
 }
 
+// pageHasImage reports whether the page's XObject resources contain at least
+// one Image XObject with non-zero dimensions.
+func pageHasImage(doc *pdflib.Reader, num int) (found bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			found = false
+		}
+	}()
+
+	xobj := doc.Page(num).Resources().Key("XObject")
+	for _, name := range xobj.Keys() {
+		v := xobj.Key(name)
+		if v.Key("Subtype").Name() != "Image" {
+			continue
+		}
+		if v.Key("Width").Int64() > 0 && v.Key("Height").Int64() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // extractPageImage returns the largest image drawn on the page.
 func extractPageImage(doc *pdflib.Reader, num int, jpegs *jpegFinder) (img pageImage, err error) {
 	defer func() {

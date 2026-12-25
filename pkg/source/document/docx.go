@@ -23,15 +23,10 @@ const maxDOCXXMLBytes = 128 << 20
 // maxDOCXImageBytes caps a single embedded media image handed to OCR.
 const maxDOCXImageBytes = 32 << 20
 
-// readDOCX extracts text, Markdown-formatted headings and tables from an OOXML
-// Word document (.docx). Like readPDF, it spools to a temp file so the ZIP
-// central directory can be read with io.ReaderAt without holding the whole
-// source in memory (§8.4).
-//
-// If the archive carries no text layer but embeds images under word/media/,
-// it follows §5: images are handed to ocr when supplied, or named in
-// Result.Unread when no OCR model was given.
-func readDOCX(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (Result, error) {
+// readZIPDocument spools a ZIP container once, inspects its central directory
+// to distinguish OOXML Word (.docx) from PowerPoint (.pptx), and refuses any
+// other ZIP archive with ErrNotText.
+func readZIPDocument(ctx context.Context, source string, r io.Reader, opts Options) (Result, error) {
 	f, size, err := spool(ctx, r)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
@@ -46,14 +41,25 @@ func readDOCX(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) 
 
 	zr, err := zip.NewReader(f, size)
 	if err != nil {
-		return Result{}, fmt.Errorf("read %s: malformed docx archive: %w", source, err)
+		return Result{}, fmt.Errorf("read %s: malformed office archive: %w", source, err)
 	}
 
-	docFile := findZipFile(zr, "word/document.xml")
-	if docFile == nil {
-		return Result{}, fmt.Errorf("read %s: zip archive has no word/document.xml: %w", source, ErrNotText)
+	if docFile := findZipFile(zr, "word/document.xml"); docFile != nil {
+		return readDOCXZip(ctx, source, zr, docFile, opts)
 	}
+	if isPPTXArchive(zr) {
+		return readPPTXZip(ctx, source, zr, opts)
+	}
+	return Result{}, fmt.Errorf("read %s: zip archive is neither a docx nor a pptx document: %w", source, ErrNotText)
+}
 
+// readDOCXZip extracts text, Markdown-formatted headings and tables from an
+// already-opened OOXML Word document (.docx).
+//
+// If the archive carries no text layer (or opts.OCRMixedMedia is true) and
+// embeds images under word/media/, it follows §5: images are handed to opts.OCR
+// when supplied, or named in Result.Unread when no OCR model was given.
+func readDOCXZip(ctx context.Context, source string, zr *zip.Reader, docFile *zip.File, opts Options) (Result, error) {
 	headings := parseDOCXStyles(findZipFile(zr, "word/styles.xml"))
 	blocks, err := parseDOCXDocument(ctx, docFile, headings)
 	if err != nil {
@@ -64,11 +70,25 @@ func readDOCX(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) 
 	}
 
 	if len(blocks) > 0 {
-		return Result{Text: strings.Join(blocks, "\n\n")}, nil
+		if !opts.OCRMixedMedia {
+			return Result{Text: strings.Join(blocks, "\n\n")}, nil
+		}
+		mediaRes, err := ocrDOCXMedia(ctx, source, zr, opts.OCR, true)
+		if err != nil {
+			return Result{}, err
+		}
+		if mediaRes.Text != "" {
+			blocks = append(blocks, mediaRes.Text)
+		}
+		return Result{
+			Text:       strings.Join(blocks, "\n\n"),
+			Unread:     mediaRes.Unread,
+			ModelCalls: mediaRes.ModelCalls,
+		}, nil
 	}
 
 	// No text extracted: check for embedded images (scanned/image-only DOCX).
-	return ocrDOCXMedia(ctx, source, zr, ocr)
+	return ocrDOCXMedia(ctx, source, zr, opts.OCR, false)
 }
 
 func findZipFile(zr *zip.Reader, name string) *zip.File {
@@ -329,7 +349,7 @@ func parseDOCXTable(dec *xml.Decoder) (string, error) {
 	return strings.Join(rows, "\n"), nil
 }
 
-func ocrDOCXMedia(ctx context.Context, source string, zr *zip.Reader, ocr alchemy.OCR) (Result, error) {
+func ocrDOCXMedia(ctx context.Context, source string, zr *zip.Reader, ocr alchemy.OCR, mixedMedia bool) (Result, error) {
 	var media []*zip.File
 	for _, f := range zr.File {
 		if strings.HasPrefix(f.Name, "word/media/") && mediaTypeForImage(f.Name) != "" {
@@ -340,6 +360,11 @@ func ocrDOCXMedia(ctx context.Context, source string, zr *zip.Reader, ocr alchem
 		return Result{}, nil
 	}
 	sort.Slice(media, func(i, j int) bool { return media[i].Name < media[j].Name })
+
+	prefix := "document has no text layer"
+	if mixedMedia {
+		prefix = "document has embedded images"
+	}
 
 	var res Result
 	var parts []string
@@ -352,7 +377,7 @@ func ocrDOCXMedia(ctx context.Context, source string, zr *zip.Reader, ocr alchem
 			res.Unread = append(res.Unread, alchemy.Unread{
 				Source:  source,
 				Locator: mf.Name,
-				Reason:  "document has no text layer and no OCR model was supplied",
+				Reason:  prefix + " and no OCR model was supplied",
 			})
 			continue
 		}
@@ -364,7 +389,7 @@ func ocrDOCXMedia(ctx context.Context, source string, zr *zip.Reader, ocr alchem
 			res.Unread = append(res.Unread, alchemy.Unread{
 				Source:  source,
 				Locator: mf.Name,
-				Reason:  "document has no text layer and its image could not be read: " + err.Error(),
+				Reason:  prefix + " and its image could not be read: " + err.Error(),
 			})
 			continue
 		}
@@ -374,16 +399,18 @@ func ocrDOCXMedia(ctx context.Context, source string, zr *zip.Reader, ocr alchem
 			res.Unread = append(res.Unread, alchemy.Unread{
 				Source:  source,
 				Locator: mf.Name,
-				Reason:  "document has no text layer and OCR failed: " + err.Error(),
+				Reason:  prefix + " and OCR failed: " + err.Error(),
 			})
 			continue
 		}
 		if strings.TrimSpace(text) == "" {
-			res.Unread = append(res.Unread, alchemy.Unread{
-				Source:  source,
-				Locator: mf.Name,
-				Reason:  "document has no text layer and OCR returned no text",
-			})
+			if !mixedMedia {
+				res.Unread = append(res.Unread, alchemy.Unread{
+					Source:  source,
+					Locator: mf.Name,
+					Reason:  prefix + " and OCR returned no text",
+				})
+			}
 			continue
 		}
 		parts = append(parts, text)

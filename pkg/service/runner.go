@@ -144,6 +144,14 @@ type Chunking struct {
 	Overlap  int
 }
 
+// TabularOptions configures spreadsheet and delimited-text ingestion.
+type TabularOptions struct {
+	Sheet      string
+	HeaderRow  int
+	AutoHeader bool
+	FillMerged bool
+}
+
 // Model is one endpoint the caller supplied. §6: models are supplied per job,
 // not configured globally.
 type Model struct {
@@ -191,4 +199,17 @@ type JobSpec struct {
 	// reach it, so every job a service ran used the default whatever the
 	// caller's endpoint could take.
 	Concurrency int
+	// KnownEntities supplies pre-existing canonical entities for grounding.
+	KnownEntities []alchemy.KnownEntity
+	// Base is an optional prior job's finished result whose unchanged chunks
+	// may be reused during extraction.
+	Base *alchemy.Result
+	// ReuseAcrossOntology allows Base chunk reuse even when the base records
+	// were extracted under a different ontology ID.
+	ReuseAcrossOntology bool
+	// OCRMixedMedia enables OCR for embedded images in mixed-media documents.
+	OCRMixedMedia bool
+	// Tabular configures worksheet selection, header detection, and merged-cell
+	// propagation for tabular sources.
+	Tabular TabularOptions
 }

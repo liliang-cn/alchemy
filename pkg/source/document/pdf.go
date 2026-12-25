@@ -18,7 +18,7 @@ import (
 // byte offsets throughout the file — so a parser needs io.ReaderAt and cannot
 // work from a stream. DESIGN.md §8.4 forbids holding the source in memory, so
 // the bytes are spooled to a temp file that is removed before this returns.
-func readPDF(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (Result, error) {
+func readPDF(ctx context.Context, source string, r io.Reader, opts Options) (Result, error) {
 	f, size, err := spool(ctx, r)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
@@ -45,7 +45,7 @@ func readPDF(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (
 
 	jpegs := &jpegFinder{f: f, size: size}
 	var res Result
-	var pages []string
+	var pageEntries []Page
 	calls := 0
 	for i := 1; i <= pageCount; i++ {
 		if err := ctx.Err(); err != nil {
@@ -59,20 +59,57 @@ func readPDF(ctx context.Context, source string, r io.Reader, ocr alchemy.OCR) (
 			// second one only. Saying which is what makes the report useful.
 			res.unread(source, i, "page could not be parsed: "+perr.Error())
 		case strings.TrimSpace(text) != "":
-			pages = append(pages, text)
+			if opts.OCRMixedMedia && pageHasImage(doc, i) {
+				if extra, ok := ocrMixedPDFPage(ctx, &res, source, i, doc, jpegs, opts.OCR, &calls); ok {
+					text = strings.TrimRight(text, "\n") + "\n\n" + extra
+				}
+			}
+			pageEntries = append(pageEntries, Page{
+				Locator: fmt.Sprintf("page %d", i),
+				Text:    text,
+			})
 		default:
-			if recognised, ok := ocrPage(ctx, &res, source, i, doc, jpegs, ocr, &calls); ok {
-				pages = append(pages, recognised)
+			if recognised, ok := ocrPage(ctx, &res, source, i, doc, jpegs, opts.OCR, &calls); ok {
+				pageEntries = append(pageEntries, Page{
+					Locator: fmt.Sprintf("page %d", i),
+					Text:    recognised,
+				})
 			}
 		}
 	}
 	if calls > 0 {
 		res.ModelCalls = append(res.ModelCalls, alchemy.ModelCall{
-			Model: ocr.Name(), Stage: "ocr", Calls: calls,
+			Model: opts.OCR.Name(), Stage: "ocr", Calls: calls,
 		})
 	}
-	res.Text = strings.Join(pages, "\n\n")
+	res.Text, res.Pages = assemblePages(pageEntries)
 	return res, nil
+}
+
+// ocrMixedPDFPage handles embedded images on a PDF page that already has text
+// when opts.OCRMixedMedia is enabled.
+func ocrMixedPDFPage(ctx context.Context, res *Result, source string, page int,
+	doc *pdflib.Reader, jpegs *jpegFinder, ocr alchemy.OCR, calls *int) (string, bool) {
+
+	if ocr == nil {
+		res.unread(source, page, "page has embedded images and no OCR model was supplied")
+		return "", false
+	}
+	img, err := extractPageImage(doc, page, jpegs)
+	if err != nil {
+		res.unread(source, page, "page has embedded images that could not be given to OCR: "+err.Error())
+		return "", false
+	}
+	*calls++
+	text, err := ocr.Recognize(ctx, img.data, img.mediaType)
+	if err != nil {
+		res.unread(source, page, "page has embedded images and OCR failed: "+err.Error())
+		return "", false
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", false
+	}
+	return text, true
 }
 
 // ocrPage is the whole of DESIGN.md §5 in one function. A page with no text

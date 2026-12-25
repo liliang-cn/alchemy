@@ -71,6 +71,7 @@ func TestProvenanceSurvivesTheRoundTripFieldForField(t *testing.T) {
 		Source: "s", Chunk: 7, Producer: alchemy.ProducerHuman, Model: "m",
 		Ontology: "o", Chunking: "c", Confidence: 0.5, ReviewedBy: "rb",
 		RuleSet: "rs", RuledBy: "rd", By: "liliang", At: "2026-08-30T00:00:00Z",
+		Quote: "verbatim quote",
 	}
 	row := provRow(want)
 

@@ -2,6 +2,7 @@ package wire
 
 import (
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
+	"github.com/liliang-cn/alchemy/pkg/diff"
 	alchemyv1 "github.com/liliang-cn/alchemy/proto/alchemy/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -52,6 +53,7 @@ func ProvenanceToProto(p alchemy.Provenance) *alchemyv1.Provenance {
 		RuledBy:    p.RuledBy,
 		By:         p.By,
 		At:         p.At,
+		Quote:      p.Quote,
 	}
 }
 
@@ -102,6 +104,8 @@ func RelationToProto(r alchemy.Relation) *alchemyv1.Relation {
 		To:         r.To,
 		Type:       r.Type,
 		Key:        r.Key,
+		ValidFrom:  r.ValidFrom,
+		ValidTo:    r.ValidTo,
 		Attributes: AttributesToProto(r.Attributes),
 		Provenance: ProvenanceToProto(r.Provenance),
 	}
@@ -112,6 +116,7 @@ func ChunkToProto(c alchemy.Chunk) *alchemyv1.Chunk {
 		Index: int32(c.Index), Text: c.Text, Source: c.Source,
 		Strategy: c.Strategy, Heading: c.Heading,
 		Start: int32(c.Start), End: int32(c.End),
+		Locator: c.Locator,
 	}
 }
 
@@ -292,4 +297,79 @@ func ProposalToProto(p alchemy.Proposal) *alchemyv1.Proposal {
 		out.Producers = append(out.Producers, ProducerToProto[pr])
 	}
 	return out
+}
+
+func KnownEntityToProto(k alchemy.KnownEntity) *alchemyv1.KnownEntity {
+	return &alchemyv1.KnownEntity{
+		Id:      k.ID,
+		Type:    k.Type,
+		Name:    k.Name,
+		Aliases: k.Aliases,
+	}
+}
+
+func valueToProto(v any) *structpb.Value {
+	if v == nil {
+		return nil
+	}
+	switch x := v.(type) {
+	case []string:
+		if len(x) == 0 {
+			return nil
+		}
+		list := make([]any, len(x))
+		for i, s := range x {
+			list[i] = s
+		}
+		v = list
+	case map[string]any:
+		if len(x) == 0 {
+			return nil
+		}
+	}
+	val, err := structpb.NewValue(v)
+	if err != nil {
+		return nil
+	}
+	return val
+}
+
+func DiffFieldChangeToProto(c diff.FieldChange) *alchemyv1.DiffFieldChange {
+	return &alchemyv1.DiffFieldChange{
+		Field:  c.Field,
+		Before: valueToProto(c.Before),
+		After:  valueToProto(c.After),
+	}
+}
+
+func DiffEntityChangeToProto(c diff.EntityChange) *alchemyv1.DiffEntityChange {
+	return &alchemyv1.DiffEntityChange{
+		Id:      c.ID,
+		Type:    c.Type,
+		Name:    c.Name,
+		Fields:  c.Fields,
+		Changes: Each(c.Changes, DiffFieldChangeToProto),
+	}
+}
+
+func DiffToProto(d *diff.Result) *alchemyv1.DiffJobsResponse {
+	if d == nil {
+		return nil
+	}
+	return &alchemyv1.DiffJobsResponse{
+		BaseJobId: d.BaseJob,
+		HeadJobId: d.HeadJob,
+		Summary: &alchemyv1.DiffSummary{
+			AddedEntities:    int32(d.Summary.AddedEntities),
+			RemovedEntities:  int32(d.Summary.RemovedEntities),
+			ChangedEntities:  int32(d.Summary.ChangedEntities),
+			AddedRelations:   int32(d.Summary.AddedRelations),
+			RemovedRelations: int32(d.Summary.RemovedRelations),
+		},
+		AddedEntities:    Each(d.AddedEntities, EntityToProto),
+		RemovedEntities:  Each(d.RemovedEntities, EntityToProto),
+		ChangedEntities:  Each(d.ChangedEntities, DiffEntityChangeToProto),
+		AddedRelations:   Each(d.AddedRelations, RelationToProto),
+		RemovedRelations: Each(d.RemovedRelations, RelationToProto),
+	}
 }

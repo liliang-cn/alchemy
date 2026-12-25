@@ -31,6 +31,12 @@ type Input struct {
 	// OntologyID names that vocabulary in violation text and in the provenance
 	// of items that did not already carry it.
 	OntologyID string
+	// KnownEntities supplies pre-existing canonical entities so duplicate
+	// detection can surface grounding candidates against an existing graph.
+	KnownEntities []alchemy.KnownEntity
+	// Chunks supplies the source chunks so non-empty Provenance.Quote excerpts
+	// can be verified deterministically against the chunk text they cite.
+	Chunks []alchemy.Chunk
 }
 
 // Report is what the verifier hands the coordinator.
@@ -65,12 +71,12 @@ func Check(in Input) Report {
 	out := Report{
 		Entities:   entities,
 		Relations:  relations,
-		Violations: violations(entities, relations, types, rs),
+		Violations: violations(entities, relations, types, in.Chunks, rs),
 		Conflicts:  conflicts(entities, relations, rs),
 		// Computed whatever vocabulary is in force, and with none. Two
 		// spellings of one thing needs no ontology to be a question, which is
 		// the same sentence the conflict pass is here on.
-		Duplicates: duplicates(entities),
+		Duplicates: duplicates(entities, in.KnownEntities),
 	}
 	// Derived from the violations rather than from a second walk, so the two
 	// can never disagree about what is undeclared. Empty when nothing is.

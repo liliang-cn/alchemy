@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
+	"github.com/liliang-cn/alchemy/pkg/diff"
 )
 
 func TestRunLocalCompilesDDLWithoutServer(t *testing.T) {
@@ -72,7 +73,7 @@ func TestRunDiffReportsAddedRemovedAndChangedRecords(t *testing.T) {
 		t.Fatalf("runDiff: %v", err)
 	}
 
-	var got resultDiff
+	var got diff.Result
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("diff JSON: %v", err)
 	}

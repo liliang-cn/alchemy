@@ -135,6 +135,30 @@ func jpegScanPDF(w, h int) []byte {
 	return scannedImagePDF("DCTDecode", w, h, j.Bytes())
 }
 
+// mixedTextAndImagePDF builds a single-page PDF containing both a real text
+// layer and an embedded JPEG image XObject.
+func mixedTextAndImagePDF(line string, w, h int) []byte {
+	img := image.NewGray(image.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = byte((i * 3) % 251)
+	}
+	var j bytes.Buffer
+	if err := jpeg.Encode(&j, img, nil); err != nil {
+		panic(err)
+	}
+	var b pdfBuilder
+	b.add("<< /Type /Catalog /Pages 2 0 R >>")
+	b.add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	b.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+		"/Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >>")
+	content := fmt.Sprintf("BT\n/F1 12 Tf\n(%s) Tj\nET\nq\n100 0 0 100 72 500 cm\n/Im0 Do\nQ\n", line)
+	b.addStream("", []byte(content))
+	b.addStream(fmt.Sprintf(
+		" /Type /XObject /Subtype /Image /Width %d /Height %d"+
+			" /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode", w, h), j.Bytes())
+	return b.build("")
+}
+
 // pagesPDF builds a document with one page per content stream, so a test can
 // put a broken page next to good ones.
 func pagesPDF(contents ...string) []byte {

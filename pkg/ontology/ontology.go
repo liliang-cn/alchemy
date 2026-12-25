@@ -52,6 +52,7 @@ type EntityType struct {
 	Description string   `json:"description,omitempty"`
 	Attributes  []string `json:"attributes,omitempty"`
 	Examples    []string `json:"examples,omitempty"`
+	Supers      []string `json:"supers,omitempty"`
 }
 
 // RelationType is one edge type the ontology declares.
@@ -257,6 +258,49 @@ func (v Vocabulary) check(id string, p Part) error {
 			}
 		}
 		entities[fold(name)] = struct{}{}
+	}
+	// Validate entity type inheritance once all entity names in this part are
+	// registered, so a subtype may be declared before its supertype.
+	supers := make(map[string][]string, len(v.Entities))
+	for _, e := range v.Entities {
+		name := strings.TrimSpace(e.Name)
+		key := fold(name)
+		for _, sup := range e.Supers {
+			if strings.TrimSpace(sup) == "" {
+				return fmt.Errorf("ontology %q: part %q: entity type %q has a blank supertype", id, p, name)
+			}
+			supKey := fold(sup)
+			if supKey == key {
+				return fmt.Errorf("ontology %q: part %q: entity type %q cannot inherit from itself", id, p, name)
+			}
+			if _, ok := entities[supKey]; !ok {
+				return fmt.Errorf("ontology %q: part %q: entity type %q has supertype %q, which this part does not declare as an entity type", id, p, name, sup)
+			}
+			supers[key] = append(supers[key], supKey)
+		}
+	}
+	// Cycle detection via 3-color DFS (0=unvisited, 1=visiting, 2=visited) in
+	// declared entity order for deterministic errors.
+	state := make(map[string]uint8, len(v.Entities))
+	var visit func(cur string) bool
+	visit = func(cur string) bool {
+		state[cur] = 1
+		for _, next := range supers[cur] {
+			if state[next] == 1 {
+				return true
+			}
+			if state[next] == 0 && visit(next) {
+				return true
+			}
+		}
+		state[cur] = 2
+		return false
+	}
+	for _, e := range v.Entities {
+		key := fold(e.Name)
+		if state[key] == 0 && visit(key) {
+			return fmt.Errorf("ontology %q: part %q: entity type %q participates in an inheritance cycle", id, p, strings.TrimSpace(e.Name))
+		}
 	}
 	relations := make(map[string]struct{}, len(v.Relations))
 	for _, r := range v.Relations {

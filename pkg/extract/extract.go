@@ -18,12 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/liliang-cn/alchemy/pkg/alchemy"
 	"github.com/liliang-cn/alchemy/pkg/cache"
 	"github.com/liliang-cn/alchemy/pkg/ontology"
-	"strings"
 )
 
 // stage is what this package reports as in alchemy.ModelCall.Stage (§7.2).
@@ -53,6 +53,16 @@ type Options struct {
 	// Standing is what a reviewer has already settled, asked once per chunk.
 	// Nil is a run with nobody reviewing it. See standing.go.
 	Standing Standing
+	// KnownEntities supplies pre-existing canonical entities so the model can
+	// ground mentions to existing names instead of minting duplicate nodes.
+	KnownEntities []alchemy.KnownEntity
+	// Base is an optional prior extraction result whose unchanged chunks may be
+	// reused directly without calling the LLM.
+	Base *alchemy.Result
+	// ReuseAcrossOntology allows Base chunk reuse even when the base records'
+	// Provenance.Ontology differs from OntologyID, provided every reused entity
+	// and relation type and attribute is still valid under Vocabulary.
+	ReuseAcrossOntology bool
 	// settled is the snapshot Standing gave for the chunk being worked on. It
 	// is unexported and set by run, so that every function below reads one
 	// reading of the conversation rather than each taking its own — see
@@ -251,11 +261,17 @@ func guessesOf(c alchemy.Chunk, r reply, opts Options) []alchemy.Guess {
 // so the guarantee is applied to the answer, on a call that was made and is
 // billed. What it buys is that the graph never contains a proposal a person
 // has already ruled on, whatever the model did with being told.
-func chunkWork(ctx context.Context, c alchemy.Chunk, vocab string, schema *alchemy.JSONSchema, opts Options) chunkOutcome {
+func chunkWork(ctx context.Context, c alchemy.Chunk, vocab string, schema *alchemy.JSONSchema, base *baseIndex, opts Options) chunkOutcome {
 	opts.settled = opts.inForce()
+	if base != nil {
+		if reused, ok := base.reuse(c, opts); ok {
+			reused.entities, reused.relations = opts.settled.settle(c, reused.entities, reused.relations)
+			return reused
+		}
+	}
 	sys := vocab
 	if len(opts.settled.Told) > 0 {
-		sys = systemPrompt(opts.Vocabulary, opts.settled.Told)
+		sys = systemPromptFor(opts.Vocabulary, opts.settled.Told, opts.KnownEntities)
 	}
 	out := cachedOutcome(ctx, c, sys, schema, opts)
 	// A chunk nobody could read has no proposal to rule on, and a rule that
@@ -343,7 +359,7 @@ func keyFor(c alchemy.Chunk, opts Options) cache.Key {
 		// would be the cache returning the opinion of a prompt that no longer
 		// exists — the failure PromptVersion is in this key to prevent, one
 		// level finer.
-		Question: systemPrompt(opts.Vocabulary, opts.settled.Told),
+		Question: systemPromptFor(opts.Vocabulary, opts.settled.Told, opts.KnownEntities),
 	}
 }
 
@@ -361,11 +377,15 @@ func keyFor(c alchemy.Chunk, opts Options) cache.Key {
 func adoptedBy(c alchemy.Chunk, e cache.Entry, opts Options) chunkOutcome {
 	out := chunkOutcome{chunk: c}
 	for _, ent := range e.Entities {
+		quote := ent.Provenance.Quote
 		ent.Provenance = provenanceFor(c, opts, ent.Provenance.Confidence)
+		ent.Provenance.Quote = quote
 		out.entities = append(out.entities, ent)
 	}
 	for _, rel := range e.Relations {
+		quote := rel.Provenance.Quote
 		rel.Provenance = provenanceFor(c, opts, rel.Provenance.Confidence)
+		rel.Provenance.Quote = quote
 		out.relations = append(out.relations, rel)
 	}
 	return out
@@ -457,7 +477,8 @@ func run(ctx context.Context, chunks []alchemy.Chunk, opts Options) []chunkOutco
 	// is built once. The standing-answers half is not, and is built per chunk
 	// inside chunkWork: that is the whole of §6's promise that a decision
 	// reaches an extraction that has not run yet.
-	sys := systemPrompt(opts.Vocabulary, nil)
+	sys := systemPromptFor(opts.Vocabulary, nil, opts.KnownEntities)
+	base := newBaseIndex(opts.Base)
 	var schema *alchemy.JSONSchema
 	if len(opts.Vocabulary.Entities) > 0 {
 		schema = &alchemy.JSONSchema{
@@ -490,7 +511,7 @@ func run(ctx context.Context, chunks []alchemy.Chunk, opts Options) []chunkOutco
 				out[i] = chunkOutcome{chunk: c, unread: unreadChunk(c, err.Error())}
 				return
 			}
-			out[i] = chunkWork(ctx, c, sys, schema, opts)
+			out[i] = chunkWork(ctx, c, sys, schema, base, opts)
 		}(i, c)
 	}
 	wg.Wait()

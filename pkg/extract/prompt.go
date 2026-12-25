@@ -21,8 +21,10 @@ import (
 // asked under a reviewer's `always` rule is asked a different question from
 // the same chunk asked before anybody had decided anything, and a cache that
 // survived the change would answer the new question with the old opinion.
-// Invalidate previously cached empty answers produced by the truncated-JSON bug.
-const PromptVersion = "extract/3"
+// extract/3 invalidated entries produced by the truncated-reply parser.
+// extract/4 added optional aliases, verbatim quotes, relation validity bounds
+// (valid_from/valid_to), and optional known-entity grounding.
+const PromptVersion = "extract/4"
 
 // chunkMarker labels the chunk index in the user prompt.
 //
@@ -39,6 +41,10 @@ const chunkMarker = "Chunk index: "
 // verifier read the same list, and a second wording of it in this package
 // would be a second ontology that nothing checks against the first.
 func systemPrompt(v ontology.Vocabulary, told []string) string {
+	return systemPromptFor(v, told, nil)
+}
+
+func systemPromptFor(v ontology.Vocabulary, told []string, known []alchemy.KnownEntity) string {
 	var b strings.Builder
 	b.WriteString("You extract a knowledge graph from one chunk of a document, under a closed\n" +
 		"vocabulary. Extract only what the chunk itself states. Do not add what you know\n" +
@@ -49,7 +55,9 @@ func systemPrompt(v ontology.Vocabulary, told []string) string {
 		`{"entities": [
    {"type": "<an entity type from the list above>",
     "name": "<the name exactly as this chunk writes it>",
+    "aliases": ["<optional alternate name stated in this chunk>"],
     "attributes": {"<a declared attribute>": "<the value this chunk states>"},
+    "quote": "<optional verbatim excerpt from the chunk>",
     "confidence": 0.0}
  ],
  "relations": [
@@ -58,6 +66,9 @@ func systemPrompt(v ontology.Vocabulary, told []string) string {
     "from_type": "<that entity's type>",
     "to": "<name of the entity the relation ends at>",
     "to_type": "<that entity's type>",
+    "valid_from": "<optional ISO-8601 start date/time if stated>",
+    "valid_to": "<optional ISO-8601 end date/time if stated>",
+    "quote": "<optional verbatim excerpt from the chunk>",
     "confidence": 0.0}
  ]}` + "\n\n")
 	// Each of these lines pays for itself downstream. Consistent spelling is
@@ -83,9 +94,13 @@ func systemPrompt(v ontology.Vocabulary, told []string) string {
 		"  every time the same thing appears, so that one thing does not become two.\n" +
 		"- Give from_type and to_type on every relation, including when that entity is\n" +
 		"  not in your entities list.\n" +
-		"- attributes and confidence are optional. Omit an attribute the chunk does not\n" +
-		"  state, and omit confidence rather than inventing a number for it; when you do\n" +
-		"  give it, it is your own confidence between 0 and 1.\n" +
+		"- attributes, aliases, quote, valid_from, valid_to and confidence are optional.\n" +
+		"  Omit an attribute the chunk does not state, and omit confidence rather than\n" +
+		"  inventing a number for it; when you do give it, it is your own confidence\n" +
+		"  between 0 and 1.\n" +
+		"- When you give quote, copy an exact verbatim excerpt from the chunk that\n" +
+		"  supports that entity or relation. Give valid_from/valid_to (ISO-8601, e.g.\n" +
+		"  2024-01-01) only when the chunk states when a relation began or ended.\n" +
 		"- If the chunk states something about a thing that its type has no attribute\n" +
 		"  for, put it in attributes anyway under the name you would have declared. The\n" +
 		"  same rule as above applies to it: an undeclared name is checked, named and\n" +
@@ -117,7 +132,31 @@ func systemPrompt(v ontology.Vocabulary, told []string) string {
 		"- If the chunk states nothing at all, reply\n" +
 		`  {"entities": [], "relations": [], "guesses": []}` + ". That is a correct answer\n" +
 		"  for a chunk with nothing in it, and only for that.\n")
+	b.WriteString(knownEntitiesPrompt(known))
 	b.WriteString(standingAnswers(told))
+	return b.String()
+}
+
+// knownEntitiesPrompt renders pre-existing canonical entities for grounding.
+// When known is empty it writes nothing at all so prompts stay unchanged for
+// runs without grounding context.
+func knownEntitiesPrompt(known []alchemy.KnownEntity) string {
+	if len(known) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nKnown entities already in the graph (prefer these canonical names when the\n" +
+		"chunk clearly refers to the same thing; do not invent mentions not in the chunk):\n")
+	for _, k := range known {
+		fmt.Fprintf(&b, "- [%s] %s", k.Type, k.Name)
+		if len(k.Aliases) > 0 {
+			fmt.Fprintf(&b, " (aliases: %s)", strings.Join(k.Aliases, ", "))
+		}
+		if k.ID != "" {
+			fmt.Fprintf(&b, " [id: %s]", k.ID)
+		}
+		b.WriteByte('\n')
+	}
 	return b.String()
 }
 

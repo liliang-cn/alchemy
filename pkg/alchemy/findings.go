@@ -52,6 +52,9 @@ const (
 	ViolationMissingID ViolationKind = "missing_id"
 	// ViolationDuplicateID — two records claiming the same identity, differently.
 	ViolationDuplicateID ViolationKind = "duplicate_id"
+	// ViolationUnverifiedQuote — a record's provenance quote could not be
+	// verified against the source chunk it cites.
+	ViolationUnverifiedQuote ViolationKind = "unverified_quote"
 )
 
 // RefKind says which half of the graph a Ref points into.

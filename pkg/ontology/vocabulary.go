@@ -35,11 +35,14 @@ func (v Vocabulary) clone() Vocabulary {
 	}
 	for i, e := range v.Entities {
 		e.Attributes = append([]string(nil), e.Attributes...)
+		e.Examples = append([]string(nil), e.Examples...)
+		e.Supers = append([]string(nil), e.Supers...)
 		out.Entities[i] = e
 	}
 	for i, r := range v.Relations {
 		r.From = append([]string(nil), r.From...)
 		r.To = append([]string(nil), r.To...)
+		r.Examples = append([]string(nil), r.Examples...)
 		out.Relations[i] = r
 	}
 	return out
@@ -68,12 +71,140 @@ func (v Vocabulary) AllowsEntity(t string) bool {
 // finds a third of the graph. The verifier normalises to this spelling, so
 // what folding buys in tolerance it does not spend in graph consistency.
 func (v Vocabulary) CanonicalEntity(t string) (string, bool) {
-	for _, e := range v.Entities {
-		if fold(e.Name) == fold(t) {
-			return e.Name, true
-		}
+	if e, ok := v.entity(t); ok {
+		return e.Name, true
 	}
 	return "", false
+}
+
+func (v Vocabulary) entity(t string) (EntityType, bool) {
+	key := fold(t)
+	for _, e := range v.Entities {
+		if fold(e.Name) == key {
+			return e, true
+		}
+	}
+	return EntityType{}, false
+}
+
+// IsSubtypeOf reports whether sub is the same declared entity type as sup or
+// inherits from sup transitively through EntityType.Supers. Both sub and sup
+// must be declared in this vocabulary.
+func (v Vocabulary) IsSubtypeOf(sub, sup string) bool {
+	subEnt, ok := v.entity(sub)
+	if !ok {
+		return false
+	}
+	supEnt, ok := v.entity(sup)
+	if !ok {
+		return false
+	}
+	supKey := fold(supEnt.Name)
+	if fold(subEnt.Name) == supKey {
+		return true
+	}
+	for _, anc := range v.Ancestors(subEnt.Name) {
+		if fold(anc) == supKey {
+			return true
+		}
+	}
+	return false
+}
+
+// Ancestors returns the canonical names of all transitive supertypes of name
+// in deterministic breadth-first order without duplicates. It returns nil when
+// name is undeclared or declares no supertypes.
+func (v Vocabulary) Ancestors(name string) []string {
+	start, ok := v.entity(name)
+	if !ok || len(start.Supers) == 0 {
+		return nil
+	}
+	seen := map[string]struct{}{fold(start.Name): {}}
+	queue := append([]string(nil), start.Supers...)
+	var out []string
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		ent, ok := v.entity(cur)
+		if !ok {
+			continue
+		}
+		key := fold(ent.Name)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, ent.Name)
+		queue = append(queue, ent.Supers...)
+	}
+	return out
+}
+
+// Subtypes returns the canonical name of name followed by all transitive
+// subtypes declared in this vocabulary, in deterministic breadth-first order
+// without duplicates. It returns nil when name is undeclared.
+func (v Vocabulary) Subtypes(name string) []string {
+	root, ok := v.entity(name)
+	if !ok {
+		return nil
+	}
+	children := make(map[string][]EntityType)
+	for _, e := range v.Entities {
+		for _, sup := range e.Supers {
+			if supEnt, ok := v.entity(sup); ok {
+				k := fold(supEnt.Name)
+				children[k] = append(children[k], e)
+			}
+		}
+	}
+	seen := map[string]struct{}{fold(root.Name): {}}
+	out := []string{root.Name}
+	queue := []string{fold(root.Name)}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, child := range children[cur] {
+			key := fold(child.Name)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, child.Name)
+			queue = append(queue, key)
+		}
+	}
+	return out
+}
+
+// EffectiveAttributes returns the union of declared attributes on name and all
+// of its transitive ancestors, preserving declaration order (own attributes
+// first, then ancestors in Ancestors order) and deduplicating
+// case-insensitively. It returns nil when name is undeclared or neither it nor
+// any ancestor declares attributes.
+func (v Vocabulary) EffectiveAttributes(name string) []string {
+	ent, ok := v.entity(name)
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	addAttrs := func(attrs []string) {
+		for _, a := range attrs {
+			key := fold(a)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, a)
+		}
+	}
+	addAttrs(ent.Attributes)
+	for _, ancName := range v.Ancestors(ent.Name) {
+		if anc, ok := v.entity(ancName); ok {
+			addAttrs(anc.Attributes)
+		}
+	}
+	return out
 }
 
 // CanonicalRelation returns the spelling the ontology declares for a relation
@@ -176,7 +307,7 @@ func (v Vocabulary) AllowsRelation(relType, fromType, toType string) (bool, stri
 				end.typ, end.field, r.Name)
 		}
 	}
-	if matchesEnd(r.From, fromType) && matchesEnd(r.To, toType) {
+	if v.matchesEnd(r.From, fromType) && v.matchesEnd(r.To, toType) {
 		return true, ""
 	}
 	// A both-ways relation is allowed with its ends swapped, because that is
@@ -186,7 +317,7 @@ func (v Vocabulary) AllowsRelation(relType, fromType, toType string) (bool, stri
 	// come back as a violation instead — the same noise under a different
 	// heading, and this time one that says a rule was broken when the rule
 	// itself permits it.
-	if r.BothWays && matchesEnd(r.From, toType) && matchesEnd(r.To, fromType) {
+	if r.BothWays && v.matchesEnd(r.From, toType) && v.matchesEnd(r.To, fromType) {
 		return true, ""
 	}
 	return false, fmt.Sprintf("relation type %q is declared, but not from %q to %q; it runs %s -> %s%s",
@@ -203,7 +334,8 @@ func eitherWay(bothWays bool) string {
 	return ""
 }
 
-// matchesEnd reports whether typ may sit on this end.
+// matchesEnd reports whether typ may sit on this end, matching declared types
+// directly or via subtype inheritance (IsSubtypeOf).
 //
 // An empty end list means "any entity type this part declares", which is why
 // the caller checks AllowsEntity first: open is bounded by the part's entity
@@ -211,12 +343,12 @@ func eitherWay(bothWays bool) string {
 // a relation that genuinely runs between anything — MENTIONS, RELATES_TO — can
 // only be enumerated by copying the entity list, and that copy rots silently
 // in the direction that turns valid edges into violations.
-func matchesEnd(declared []string, typ string) bool {
+func (v Vocabulary) matchesEnd(declared []string, typ string) bool {
 	if len(declared) == 0 {
 		return true
 	}
 	for _, d := range declared {
-		if fold(d) == fold(typ) {
+		if v.IsSubtypeOf(typ, d) {
 			return true
 		}
 	}

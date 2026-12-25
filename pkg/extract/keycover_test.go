@@ -112,3 +112,26 @@ func TestASecondRunUnderADifferentVocabularyBuysItsOwnAnswer(t *testing.T) {
 		t.Fatalf("entities = %+v, want the type the schema vocabulary declares", res.Entities)
 	}
 }
+
+func TestDifferentKnownEntitiesProduceDifferentCacheAddresses(t *testing.T) {
+	v := vocabOf(t, "Cluster", "Node")
+	llm := &fakeLLM{name: "m"}
+	c := alchemy.Chunk{Index: 0, Source: "a.md", Text: "SuperAI runs on node-a.", Strategy: "heading"}
+
+	without := keyFor(c, Options{LLM: llm, OntologyID: "sds@3", Vocabulary: v})
+	withA := keyFor(c, Options{
+		LLM: llm, OntologyID: "sds@3", Vocabulary: v,
+		KnownEntities: []alchemy.KnownEntity{{ID: "cluster:superai", Type: "Cluster", Name: "SuperAI"}},
+	})
+	withB := keyFor(c, Options{
+		LLM: llm, OntologyID: "sds@3", Vocabulary: v,
+		KnownEntities: []alchemy.KnownEntity{{ID: "cluster:superai", Type: "Cluster", Name: "SuperAI", Aliases: []string{"SAI"}}},
+	})
+
+	if without.Address() == withA.Address() {
+		t.Fatalf("KnownEntities did not change cache address %s", without.Address()[:16])
+	}
+	if withA.Address() == withB.Address() {
+		t.Fatalf("changing KnownEntities aliases did not change cache address %s", withA.Address()[:16])
+	}
+}

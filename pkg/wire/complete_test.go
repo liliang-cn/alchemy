@@ -42,6 +42,7 @@ func TestEveryProvenanceFieldSurvivesTheWire(t *testing.T) {
 		Model: "gemini-3.7-flash-high", Ontology: "freight-ops@7", Chunking: "heading",
 		Confidence: 0.82, ReviewedBy: "liliang", RuleSet: "7ceaca1ff5eb9616",
 		RuledBy: "collapse-imports", By: "liliang", At: "2026-08-30T09:00:00Z",
+		Quote: "Theodore works at Northgate.",
 	}
 	if got := roundTrip(want); got != want {
 		t.Fatalf("provenance did not survive the wire\n got %+v\nwant %+v", got, want)
@@ -155,6 +156,7 @@ func TestEveryClosedSetHasAWireName(t *testing.T) {
 		alchemy.ViolationMissingID,
 		alchemy.ViolationDuplicateID,
 		alchemy.ViolationUnknownAttribute,
+		alchemy.ViolationUnverifiedQuote,
 	}
 	if got, want := len(alchemyv1.ViolationKind_name), len(violations)+1; got != want {
 		t.Errorf("the proto declares %d violation kinds and this test names %d", got-1, len(violations))

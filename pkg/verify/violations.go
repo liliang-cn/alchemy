@@ -18,7 +18,7 @@ import (
 //
 // The walk is in input order, entities before relations, so the output order is
 // a property of the input rather than of a map.
-func violations(entities []alchemy.Entity, relations []alchemy.Relation, types map[string]string, rs *rules) []alchemy.Violation {
+func violations(entities []alchemy.Entity, relations []alchemy.Relation, types map[string]string, chunks []alchemy.Chunk, rs *rules) []alchemy.Violation {
 	var out []alchemy.Violation
 
 	// An absent vocabulary means there are no ontology rules, not that every
@@ -149,7 +149,62 @@ func violations(entities []alchemy.Entity, relations []alchemy.Relation, types m
 		}
 	}
 
+	// Deterministic quote verification: when source chunks are supplied, every
+	// non-empty Provenance.Quote must appear (modulo whitespace and case) in
+	// the chunk it cites. Checked regardless of whether an ontology governs
+	// the run, because a fabricated citation is a structural defect.
+	if len(chunks) > 0 {
+		chunkTextByIndex := make(map[int]string, len(chunks))
+		for _, c := range chunks {
+			chunkTextByIndex[c.Index] = strings.ToLower(normalizeWS(c.Text))
+		}
+		for _, e := range entities {
+			if e.Provenance.Quote == "" || e.Provenance.Chunk < 0 {
+				continue
+			}
+			chunkNorm, ok := chunkTextByIndex[e.Provenance.Chunk]
+			if !ok {
+				continue
+			}
+			quoteNorm := strings.ToLower(normalizeWS(e.Provenance.Quote))
+			if quoteNorm == "" || strings.Contains(chunkNorm, quoteNorm) {
+				continue
+			}
+			out = append(out, alchemy.Violation{
+				Kind:       alchemy.ViolationUnverifiedQuote,
+				Subject:    e.ID,
+				About:      entityRef(e),
+				Detail:     fmt.Sprintf("quote %q on entity %q was not found in %s", e.Provenance.Quote, e.ID, where(e.Provenance)),
+				Provenance: e.Provenance,
+			})
+		}
+		for _, r := range relations {
+			if r.Provenance.Quote == "" || r.Provenance.Chunk < 0 {
+				continue
+			}
+			chunkNorm, ok := chunkTextByIndex[r.Provenance.Chunk]
+			if !ok {
+				continue
+			}
+			quoteNorm := strings.ToLower(normalizeWS(r.Provenance.Quote))
+			if quoteNorm == "" || strings.Contains(chunkNorm, quoteNorm) {
+				continue
+			}
+			out = append(out, alchemy.Violation{
+				Kind:       alchemy.ViolationUnverifiedQuote,
+				Subject:    edge(r),
+				About:      relationRef(r),
+				Detail:     fmt.Sprintf("quote %q on relation %s was not found in %s", r.Provenance.Quote, edge(r), where(r.Provenance)),
+				Provenance: r.Provenance,
+			})
+		}
+	}
+
 	return out
+}
+
+func normalizeWS(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // entityRef and relationRef name the record a finding is about in fields, so a

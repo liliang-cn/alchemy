@@ -126,6 +126,7 @@ var ViolationKindToProto = map[alchemy.ViolationKind]alchemyv1.ViolationKind{
 	alchemy.ViolationMissingID:           alchemyv1.ViolationKind_VIOLATION_KIND_MISSING_ID,
 	alchemy.ViolationDuplicateID:         alchemyv1.ViolationKind_VIOLATION_KIND_DUPLICATE_ID,
 	alchemy.ViolationUnknownAttribute:    alchemyv1.ViolationKind_VIOLATION_KIND_UNKNOWN_ATTRIBUTE,
+	alchemy.ViolationUnverifiedQuote:     alchemyv1.ViolationKind_VIOLATION_KIND_UNVERIFIED_QUOTE,
 }
 
 // ViolationKindFromProto is ViolationKindToProto read the other way.

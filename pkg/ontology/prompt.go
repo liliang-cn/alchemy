@@ -191,6 +191,17 @@ func (v Vocabulary) TablePrompt() string {
 func (v Vocabulary) writeEntities(b *strings.Builder) {
 	for _, e := range v.Entities {
 		fmt.Fprintf(b, "  %s", e.Name)
+		if len(e.Supers) > 0 {
+			supers := make([]string, len(e.Supers))
+			for i, s := range e.Supers {
+				if canon, ok := v.CanonicalEntity(s); ok {
+					supers[i] = canon
+				} else {
+					supers[i] = s
+				}
+			}
+			fmt.Fprintf(b, " (extends %s)", strings.Join(supers, ", "))
+		}
 		if e.Description != "" {
 			fmt.Fprintf(b, " - %s", e.Description)
 		}

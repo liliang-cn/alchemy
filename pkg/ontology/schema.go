@@ -89,6 +89,10 @@ func (v Vocabulary) extractionSchema(strictEnums bool) map[string]any {
 							"minimum": 0,
 							"maximum": 1,
 						},
+						"quote": map[string]any{
+							"type":        "string",
+							"description": "Verbatim excerpt from the source text supporting this entity.",
+						},
 					},
 				},
 			},
@@ -112,6 +116,18 @@ func (v Vocabulary) extractionSchema(strictEnums bool) map[string]any {
 							"type":    "number",
 							"minimum": 0,
 							"maximum": 1,
+						},
+						"quote": map[string]any{
+							"type":        "string",
+							"description": "Verbatim excerpt from the source text supporting this relation.",
+						},
+						"valid_from": map[string]any{
+							"type":        "string",
+							"description": "Start of the time interval during which this relation holds, if stated in the source.",
+						},
+						"valid_to": map[string]any{
+							"type":        "string",
+							"description": "End of the time interval during which this relation holds, if stated in the source.",
 						},
 					},
 				},

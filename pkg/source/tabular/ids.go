@@ -14,14 +14,16 @@ type ids struct {
 }
 
 type entry struct {
-	line int
-	sum  uint64
+	source string
+	line   int
+	sum    uint64
 }
 
 func newIDs() *ids { return &ids{seen: map[string]entry{}} }
 
-// add records an id. It reports the line that claimed it first, whether that
-// row produced something different, and whether this is a duplicate at all.
+// add records an id. It reports the source and line that claimed it first,
+// whether that row produced something different, and whether this is a
+// duplicate at all.
 //
 // Rows that produce the same entity collapse without a word: a re-exported file
 // repeating a row loses nothing when the repeat is dropped, and neither does one
@@ -31,12 +33,12 @@ func newIDs() *ids { return &ids{seen: map[string]entry{}} }
 // the data, and the first one wins only because two entities sharing an id break
 // every consumer that walks the graph by id. pkg/source/ddl resolves the same
 // situation the same way.
-func (s *ids) add(id string, line int, sum uint64) (first int, differs, dup bool) {
+func (s *ids) add(id, source string, line int, sum uint64) (firstSource string, firstLine int, differs, dup bool) {
 	if e, ok := s.seen[id]; ok {
-		return e.line, e.sum != sum, true
+		return e.source, e.line, e.sum != sum, true
 	}
-	s.seen[id] = entry{line: line, sum: sum}
-	return 0, false, false
+	s.seen[id] = entry{source: source, line: line, sum: sum}
+	return "", 0, false, false
 }
 
 // claimed reports whether a row already produced this entity. It is what keeps

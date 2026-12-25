@@ -11,6 +11,7 @@ import (
 	"github.com/liliang-cn/alchemy/pkg/pipeline"
 	"github.com/liliang-cn/alchemy/pkg/review"
 	"github.com/liliang-cn/alchemy/pkg/service"
+	"github.com/liliang-cn/alchemy/pkg/source/tabular"
 )
 
 // buildRequest turns one JobSpec into one pipeline.Request.
@@ -41,7 +42,17 @@ func buildRequest(jobID string, spec service.JobSpec, in service.Inbox, configur
 		ReviewAll:     spec.Review.All,
 		// Not a snapshot. The pipeline asks this while it runs, which is how a
 		// decision reaches an extraction that has not started (§6). See inbox.
-		Inbox: inboxOf(spec.Review.Rules, configured, in),
+		Inbox:               inboxOf(spec.Review.Rules, configured, in),
+		KnownEntities:       spec.KnownEntities,
+		Base:                spec.Base,
+		ReuseAcrossOntology: spec.ReuseAcrossOntology,
+		OCRMixedMedia:       spec.OCRMixedMedia,
+		Tabular: tabular.Options{
+			Sheet:      spec.Tabular.Sheet,
+			HeaderRow:  spec.Tabular.HeaderRow,
+			AutoHeader: spec.Tabular.AutoHeader,
+			FillMerged: spec.Tabular.FillMerged,
+		},
 	}, nil
 }
 

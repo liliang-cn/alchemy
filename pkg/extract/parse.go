@@ -42,7 +42,9 @@ type rawGuess struct {
 type rawEntity struct {
 	Type       string         `json:"type"`
 	Name       string         `json:"name"`
+	Aliases    []string       `json:"aliases"`
 	Attributes map[string]any `json:"attributes"`
+	Quote      string         `json:"quote"`
 	// Confidence is the model's own, and absent means absent: 0 is what a
 	// missing field decodes to and is also a real answer, but a model that
 	// omits the field has said nothing rather than said zero. The distinction
@@ -62,6 +64,9 @@ type rawRelation struct {
 	ToType   string          `json:"to_type"`
 
 	Attributes map[string]any `json:"attributes"`
+	Quote      string         `json:"quote"`
+	ValidFrom  string         `json:"valid_from"`
+	ValidTo    string         `json:"valid_to"`
 	Confidence float64        `json:"confidence"`
 }
 

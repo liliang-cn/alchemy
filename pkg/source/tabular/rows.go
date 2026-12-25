@@ -57,13 +57,22 @@ func (rd *reader) next() (record, error) {
 // rows streams the table one record at a time. Nothing accumulates here except
 // the graph itself and one fingerprint per emitted id (see ids.go).
 func rows(source string, rd *reader, head []string, m *Mapping, prov alchemy.Provenance, res *Result) error {
-	index := columnIndex(head)
 	seen := newIDs()
 	named := newReferenced()
+	if err := rowsInto(source, rd, head, m, prov, seen, named, res); err != nil {
+		return err
+	}
+	named.flush(seen, res)
+	return nil
+}
+
+// rowsInto streams one table into res using caller-owned seen and named state
+// so multi-sheet workbooks share deduplication and cross-sheet references.
+func rowsInto(source string, rd *reader, head []string, m *Mapping, prov alchemy.Provenance, seen *ids, named *referenced, res *Result) error {
+	index := columnIndex(head)
 	for {
 		rec, err := rd.next()
 		if err == io.EOF {
-			named.flush(seen, res)
 			return nil
 		}
 		if err != nil {
@@ -110,12 +119,16 @@ func emit(source string, rec record, index map[string]int, m *Mapping, prov alch
 		return
 	}
 	id := entityID(m.EntityType, key)
-	if first, differs, dup := seen.add(id, rec.line, fingerprint(mapped(cell, m))); dup {
+	if firstSource, firstLine, differs, dup := seen.add(id, source, rec.line, fingerprint(mapped(cell, m))); dup {
 		if differs {
+			where := fmt.Sprintf("line %d", firstLine)
+			if firstSource != "" && firstSource != source {
+				where = at(firstSource, firstLine)
+			}
 			res.Violations = append(res.Violations, violation(ViolationDuplicateID,
 				at(source, rec.line),
-				fmt.Sprintf("id %q was already claimed by line %d with different values, so column %q does not identify a row; the first row is kept",
-					id, first, m.IDColumn),
+				fmt.Sprintf("id %q was already claimed by %s with different values, so column %q does not identify a row; the first row is kept",
+					id, where, m.IDColumn),
 				prov))
 		}
 		return
